@@ -7,6 +7,7 @@ import { AuthProvider } from "./context/AuthContext";
 import { LanguageProvider } from "./context/LanguageContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import "./styles/index.css";
+import "./styles/unslop.css";
 
 const root = ReactDOM.createRoot(document.getElementById("root")!);
 if (import.meta.env.VITE_DEMO_MODE === "true") {
