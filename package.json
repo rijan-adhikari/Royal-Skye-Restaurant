@@ -1,0 +1,8 @@
+{
+  "name": "royal-skye-pos-neon-config",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@neon/config": "^1.13.0"
+  }
+}
