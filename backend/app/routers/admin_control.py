@@ -114,7 +114,7 @@ def _inspect_database_backup(backup_path: Path) -> dict:
 
 
 @router.get("/backup")
-def download_database_backup(user=Depends(require_roles(*ADMIN))):
+def download_database_backup(user=Depends(require_roles(*MANAGERS))):
     backup_dir = Path(__file__).resolve().parents[2] / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     filename = "royal-skye-" + datetime.utcnow().strftime("%Y%m%d-%H%M%S") + ".dump"
@@ -125,7 +125,7 @@ def download_database_backup(user=Depends(require_roles(*ADMIN))):
 
 @router.post("/restore/preview")
 def preview_database_backup(backup_file: UploadFile = File(...),
-                            user=Depends(require_roles(*ADMIN))):
+                            user=Depends(require_roles(*MANAGERS))):
     backup_dir = Path(__file__).resolve().parents[2] / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     upload_path, total = _save_backup_upload(backup_file, backup_dir)
@@ -145,7 +145,7 @@ def preview_database_backup(backup_file: UploadFile = File(...),
 @router.post("/restore")
 def restore_database_backup(backup_file: UploadFile = File(...),
                             confirmation: str = Form(...),
-                            db: Session = Depends(get_db), user=Depends(require_roles(*ADMIN))):
+                            db: Session = Depends(get_db), user=Depends(require_roles(*MANAGERS))):
     if confirmation != "RESTORE ROYAL SKYE DATABASE":
         raise HTTPException(400, "Type the exact restore confirmation phrase")
     open_orders = db.execute(text("SELECT COUNT(*) FROM orders WHERE status='open'")).scalar_one()
@@ -995,11 +995,6 @@ def create_refund(payload: RefundCreate, db: Session = Depends(get_db),
         {"bill": payload.bill_id, "amount": payload.amount, "reason": payload.reason,
          "method": payload.method, "user": user.id}).mappings().first()
     if payload.method == "cash":
-        db.execute(text("""CREATE TABLE IF NOT EXISTS cash_refund_links (
-            refund_id UUID PRIMARY KEY REFERENCES bill_refunds(id) ON DELETE CASCADE,
-            drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-            linked_by UUID REFERENCES users(id), linked_at TIMESTAMP NOT NULL DEFAULT NOW()
-        )"""))
         open_shift = db.execute(text("SELECT id FROM cash_drawer_shifts WHERE status='open' ORDER BY opened_at DESC LIMIT 1 FOR UPDATE")).first()
         if open_shift:
             entry_id = db.execute(text("""INSERT INTO cash_drawer_entries
@@ -1107,56 +1102,13 @@ def customer_loyalty(customer_id: str, db: Session = Depends(get_db),
     return dict(account) | {"transactions": [dict(row) for row in transactions]}
 
 
-# Payment reconciliation -----------------------------------------------------
-# A dedicated link table gives each original cash payment a durable, unique
-# relationship to its drawer entry. It avoids fragile bill-number/amount-only
-# matching when a bill has split or repeated payments.
-def _ensure_cash_payment_links(db: Session) -> None:
-    # Allow a reconciled cash receipt to exist without a fabricated historical shift.
-    shift_nullable = db.execute(text("""SELECT is_nullable FROM information_schema.columns
-        WHERE table_schema=current_schema() AND table_name='cash_drawer_entries' AND column_name='shift_id'""")).scalar()
-    if shift_nullable == "NO":
-        db.execute(text("ALTER TABLE cash_drawer_entries ALTER COLUMN shift_id DROP NOT NULL"))
-    db.execute(text("""CREATE TABLE IF NOT EXISTS cash_payment_links (
-        payment_id UUID PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE,
-        drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-        linked_by UUID REFERENCES users(id),
-        linked_at TIMESTAMP NOT NULL DEFAULT NOW(),
-        source VARCHAR(24) NOT NULL DEFAULT 'automatic'
-    )"""))
-    db.execute(text("CREATE INDEX IF NOT EXISTS ix_cash_payment_links_drawer_entry ON cash_payment_links(drawer_entry_id)"))
-    db.flush()
-
-
-def _backfill_unambiguous_cash_links(db: Session) -> int:
-    # Link legacy drawer rows only when the payment and drawer-entry match is
-    # exactly one-to-one. Ambiguous rows remain visible for manual review.
-    result = db.execute(text("""WITH candidates AS (
-        SELECT p.id payment_id,e.id entry_id,
-               COUNT(*) OVER (PARTITION BY p.id) payment_matches,
-               COUNT(*) OVER (PARTITION BY e.id) entry_matches
-        FROM payments p
-        JOIN bills b ON b.id=p.bill_id
-        JOIN cash_drawer_entries e
-          ON e.reference=b.bill_number AND e.entry_type='sale' AND e.amount=p.amount
-        WHERE p.method='cash' AND b.sale_status='active'
-          AND NOT EXISTS (SELECT 1 FROM cash_payment_links l WHERE l.payment_id=p.id)
-          AND NOT EXISTS (SELECT 1 FROM cash_payment_links l WHERE l.drawer_entry_id=e.id)
-    )
-    INSERT INTO cash_payment_links(payment_id,drawer_entry_id,source)
-    SELECT payment_id,entry_id,'legacy_match' FROM candidates
-    WHERE payment_matches=1 AND entry_matches=1
-    ON CONFLICT DO NOTHING"""))
-    return max(result.rowcount or 0, 0)
-
+# Payment reconciliation schema is managed by Alembic migrations.
 
 @router.get("/qr-payments")
 def qr_received_payments(start: date | None = None, end: date | None = None,
                          db: Session = Depends(get_db), user=Depends(require_roles(*ADMIN))):
     if start and end and end < start:
         raise HTTPException(422, "End date must not precede start date")
-    db.execute(text("""ALTER TABLE balance_transactions
-        ADD COLUMN IF NOT EXISTS method VARCHAR(24) NOT NULL DEFAULT 'legacy_unclassified'"""))
     rows = db.execute(text("""SELECT p.id payment_id,'bill_payment' source_type,b.id bill_id,b.bill_number,b.business_date,b.sale_status,
         p.created_at,p.amount,p.method,c.name customer_name,u.full_name received_by_name
         FROM payments p JOIN bills b ON b.id=p.bill_id
@@ -1205,23 +1157,6 @@ def qr_received_payments(start: date | None = None, end: date | None = None,
 
 @router.get("/cash-payments/unassigned")
 def unassigned_cash_payments(db: Session = Depends(get_db), user=Depends(require_roles(*ADMIN))):
-    _ensure_cash_payment_links(db)
-    db.execute(text("""ALTER TABLE balance_transactions
-        ADD COLUMN IF NOT EXISTS method VARCHAR(24) NOT NULL DEFAULT 'legacy_unclassified'"""))
-    db.execute(text("""CREATE TABLE IF NOT EXISTS cash_repayment_links (
-        transaction_id UUID PRIMARY KEY REFERENCES balance_transactions(id) ON DELETE CASCADE,
-        drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-        linked_by UUID REFERENCES users(id), linked_at TIMESTAMP NOT NULL DEFAULT NOW()
-    )"""))
-    db.execute(text("""CREATE TABLE IF NOT EXISTS cash_refund_links (
-        refund_id UUID PRIMARY KEY REFERENCES bill_refunds(id) ON DELETE CASCADE,
-        drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-        linked_by UUID REFERENCES users(id), linked_at TIMESTAMP NOT NULL DEFAULT NOW()
-    )"""))
-    legacy_linked = _backfill_unambiguous_cash_links(db)
-    if legacy_linked:
-        audit(db, user.id, "cash_payment.legacy_links_created",
-              f"Safely linked {legacy_linked} one-to-one legacy cash drawer rows")
     rows = db.execute(text("""SELECT p.id payment_id,'payment' source_type,b.id bill_id,b.bill_number,b.business_date,
         p.created_at,p.amount,c.name customer_name,u.full_name received_by_name,
         (SELECT COUNT(*) FROM cash_drawer_entries e
@@ -1264,7 +1199,6 @@ def unassigned_cash_payments(db: Session = Depends(get_db), user=Depends(require
         FROM bill_refunds r JOIN bills b ON b.id=r.bill_id
         WHERE r.method='cash' AND b.sale_status='active'
           AND NOT EXISTS (SELECT 1 FROM cash_refund_links l WHERE l.refund_id=r.id)""")).one()
-    db.commit()
     return {"count": int(count), "total": str(total), "refund_count": int(refund_count),
             "refund_total": str(refund_total), "payments": [dict(row) for row in rows],
             "list_truncated": int(count)+int(refund_count) > len(rows)}
@@ -1279,19 +1213,6 @@ class CashPaymentAssign(BaseModel):
 @router.post("/cash-payments/{payment_id}/assign")
 def assign_cash_payment(payment_id: str, payload: CashPaymentAssign,
                         db: Session = Depends(get_db), user=Depends(require_roles(*ADMIN))):
-    _ensure_cash_payment_links(db)
-    db.execute(text("""ALTER TABLE balance_transactions
-        ADD COLUMN IF NOT EXISTS method VARCHAR(24) NOT NULL DEFAULT 'legacy_unclassified'"""))
-    db.execute(text("""CREATE TABLE IF NOT EXISTS cash_repayment_links (
-        transaction_id UUID PRIMARY KEY REFERENCES balance_transactions(id) ON DELETE CASCADE,
-        drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-        linked_by UUID REFERENCES users(id), linked_at TIMESTAMP NOT NULL DEFAULT NOW()
-    )"""))
-    db.execute(text("""CREATE TABLE IF NOT EXISTS cash_refund_links (
-        refund_id UUID PRIMARY KEY REFERENCES bill_refunds(id) ON DELETE CASCADE,
-        drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-        linked_by UUID REFERENCES users(id), linked_at TIMESTAMP NOT NULL DEFAULT NOW()
-    )"""))
     payment = db.execute(text("""SELECT p.id source_id,p.bill_id,p.method,p.amount,p.created_at,b.bill_number,b.sale_status,
         'payment' source_type,b.bill_number reference,'sale' drawer_type
         FROM payments p JOIN bills b ON b.id=p.bill_id WHERE p.id=:id FOR UPDATE OF p,b"""),
@@ -1418,23 +1339,6 @@ def assign_unassigned_cash_to_open_shift(db: Session = Depends(get_db),
 
 @router.get("/payment-reconciliation")
 def payment_reconciliation(db: Session = Depends(get_db), user=Depends(require_roles(*ADMIN))):
-    _ensure_cash_payment_links(db)
-    db.execute(text("""ALTER TABLE balance_transactions
-        ADD COLUMN IF NOT EXISTS method VARCHAR(24) NOT NULL DEFAULT 'legacy_unclassified'"""))
-    db.execute(text("""CREATE TABLE IF NOT EXISTS cash_repayment_links (
-        transaction_id UUID PRIMARY KEY REFERENCES balance_transactions(id) ON DELETE CASCADE,
-        drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-        linked_by UUID REFERENCES users(id), linked_at TIMESTAMP NOT NULL DEFAULT NOW()
-    )"""))
-    db.execute(text("""CREATE TABLE IF NOT EXISTS cash_refund_links (
-        refund_id UUID PRIMARY KEY REFERENCES bill_refunds(id) ON DELETE CASCADE,
-        drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-        linked_by UUID REFERENCES users(id), linked_at TIMESTAMP NOT NULL DEFAULT NOW()
-    )"""))
-    linked_legacy = _backfill_unambiguous_cash_links(db)
-    if linked_legacy:
-        audit(db, user.id, "cash_payment.legacy_links_created",
-              f"Safely linked {linked_legacy} one-to-one legacy cash drawer rows")
     payment_totals = db.execute(text("""SELECT method,COUNT(*) transactions,COALESCE(SUM(amount),0) amount FROM (
         SELECT p.method::text method,p.amount FROM payments p JOIN bills b ON b.id=p.bill_id WHERE b.sale_status='active'
         UNION ALL
@@ -1513,7 +1417,7 @@ def payment_reconciliation(db: Session = Depends(get_db), user=Depends(require_r
           OR EXISTS (SELECT 1 FROM cash_repayment_links l WHERE l.drawer_entry_id=e.id)
           OR EXISTS (SELECT 1 FROM cash_refund_links l WHERE l.drawer_entry_id=e.id)
         )""")).scalar_one()
-    result = {"legacy_drawer_rows_linked": linked_legacy,
+    result = {"legacy_drawer_rows_linked": 0,
         "payment_methods": [dict(row) for row in payment_totals],
         "unassigned_cash_count": int(missing_cash[0]), "unassigned_cash_total": str(missing_cash[1]),
         "unassigned_cash_refund_count": int(missing_cash_refunds[0]),
@@ -1525,5 +1429,4 @@ def payment_reconciliation(db: Session = Depends(get_db), user=Depends(require_r
         "qr_drawer_overlaps": int(qr_drawer_overlaps),
         "unclassified_payment_count": int(unclassified_count),
         "no_shift_cash_assignments": int(no_shift_assignments)}
-    db.commit()
     return result

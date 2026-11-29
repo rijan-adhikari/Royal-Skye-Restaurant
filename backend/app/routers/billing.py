@@ -139,14 +139,6 @@ def create_bill(payload: schemas.BillCreate, db: Session = Depends(get_db),
                     {"customer": payload.customer_id, "bill": bill.id, "points": earned_points,
                      "notes": "Points earned on bill " + bill.bill_number, "user": user.id})
 
-    # Create the durable payment-to-drawer link table before recording new cash payments.
-    db.execute(text("""CREATE TABLE IF NOT EXISTS cash_payment_links (
-        payment_id UUID PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE,
-        drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-        linked_by UUID REFERENCES users(id),
-        linked_at TIMESTAMP NOT NULL DEFAULT NOW(),
-        source VARCHAR(24) NOT NULL DEFAULT 'automatic'
-    )"""))
     for method, amount in payment_rows:
         if amount > 0:
             payment = models.Payment(bill_id=bill.id, method=method, amount=amount, received_by=user.id)
@@ -378,24 +370,13 @@ def repay_balance(payload: schemas.RepaymentCreate, db: Session = Depends(get_db
     if bill:
         bill.amount_paid += payload.amount
         bill.outstanding_amount = balance.remaining_amount
-    # Legacy repayments predate method capture. Keep them explicitly unclassified;
-    # new repayments always record the selected tender.
-    db.execute(text("""ALTER TABLE balance_transactions
-        ADD COLUMN IF NOT EXISTS method VARCHAR(24) NOT NULL DEFAULT 'legacy_unclassified'"""))
+    # Legacy repayments retain the migration default; new repayments store their tender.
     transaction = models.BalanceTransaction(
-        customer_balance_id=balance.id, amount=payload.amount, received_by=user.id,
+        customer_balance_id=balance.id, amount=payload.amount, method=payload.method, received_by=user.id,
     )
     db.add(transaction)
     db.flush()
-    db.execute(text("UPDATE balance_transactions SET method=:method WHERE id=:id"),
-               {"method": payload.method, "id": transaction.id})
     if payload.method == "cash":
-        db.execute(text("""CREATE TABLE IF NOT EXISTS cash_repayment_links (
-            transaction_id UUID PRIMARY KEY REFERENCES balance_transactions(id) ON DELETE CASCADE,
-            drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-            linked_by UUID REFERENCES users(id),
-            linked_at TIMESTAMP NOT NULL DEFAULT NOW()
-        )"""))
         open_shift = db.execute(text("SELECT id FROM cash_drawer_shifts WHERE status='open' ORDER BY opened_at DESC LIMIT 1 FOR UPDATE")).first()
         if open_shift:
             entry_id = db.execute(text("""INSERT INTO cash_drawer_entries

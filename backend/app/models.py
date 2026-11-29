@@ -227,6 +227,7 @@ class BalanceTransaction(Base):
     id = Column(UUID(as_uuid=False), primary_key=True, default=gen_uuid)
     customer_balance_id = Column(UUID(as_uuid=False), ForeignKey("customer_balances.id"), nullable=False)
     amount = Column(Numeric(10, 2), nullable=False)
+    method = Column(String(24), nullable=False, default="legacy_unclassified")
     received_by = Column(UUID(as_uuid=False), ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
