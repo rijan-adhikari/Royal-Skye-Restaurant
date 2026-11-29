@@ -21,7 +21,10 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-royalskye}:${POSTGRES_PASSWORD:-changeme}@db:5432/${POSTGRES_DB:-royalskye_pos}
+      # Set DATABASE_URL to Neon to use its pooled application endpoint.
+      # Leave it blank in .env for the isolated local PostgreSQL default.
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://${POSTGRES_USER:-royalskye}:${POSTGRES_PASSWORD:-changeme}@db:5432/${POSTGRES_DB:-royalskye_pos}}
+      DATABASE_URL_UNPOOLED: ${DATABASE_URL_UNPOOLED:-}
       JWT_SECRET: ${JWT_SECRET:-please-change-this-secret}
       JWT_ALGORITHM: HS256
       ACCESS_TOKEN_EXPIRE_MINUTES: 480
