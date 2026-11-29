@@ -3,7 +3,10 @@ from typing import List
 
 
 class Settings(BaseSettings):
+    # Application traffic should use Neon's pooled DATABASE_URL when deployed.
+    # Alembic uses DATABASE_URL_UNPOOLED for session-safe schema migrations.
     DATABASE_URL: str = "postgresql+psycopg2://royalskye:changeme@localhost:5432/royalskye_pos"
+    DATABASE_URL_UNPOOLED: str = ""
     JWT_SECRET: str = "please-change-this-secret"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
