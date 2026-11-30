@@ -10,7 +10,7 @@ from sqlalchemy import text
 from app.database import get_db
 from app import models, schemas
 from app.deps import get_current_user, require_roles
-from app.billing_math import calculate_bill, money
+from app.billing_math import calculate_bill, group_bill_items, money
 from app.transaction_register import register_transaction
 
 router = APIRouter(prefix="/api", tags=["billing"])
@@ -242,12 +242,13 @@ def create_bill(payload: schemas.BillCreate, db: Session = Depends(get_db),
     db.commit()
     db.refresh(bill)
     restaurant = db.query(models.RestaurantSetting).first()
-    bill_items = [{
+    bill_items = group_bill_items([{
+        "menu_item_id": str(item.menu_item_id),
         "name": item.menu_item.name,
         "quantity": item.quantity,
         "unit_price": str(item.unit_price),
         "total": str(Decimal(item.unit_price) * item.quantity),
-    } for item in order.items if not item.is_cancelled]
+    } for item in order.items if not item.is_cancelled])
     if cabin_fee > 0:
         bill_items.append({
             "name": "Cabin fee",

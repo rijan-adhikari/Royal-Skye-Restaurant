@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from app.billing_math import calculate_bill, money
+from app.billing_math import calculate_bill, group_bill_items, money
 
 
 class BillingMathTests(unittest.TestCase):
@@ -47,6 +47,26 @@ class BillingMathTests(unittest.TestCase):
                 True, Decimal("13"), False, Decimal("0"),
                 Decimal("91.00"),
             )
+
+    def test_repeated_menu_items_are_combined_for_receipt(self):
+        items = group_bill_items([
+            {"menu_item_id": "beer-1", "name": "Gorkha Beer", "quantity": 2, "unit_price": "350.00", "total": "700.00"},
+            {"menu_item_id": "beer-1", "name": "Gorkha Beer", "quantity": 1, "unit_price": "350.00", "total": "350.00"},
+            {"menu_item_id": "beer-2", "name": "Tuborg Beer", "quantity": 1, "unit_price": "400.00", "total": "400.00"},
+        ])
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]["name"], "Gorkha Beer")
+        self.assertEqual(items[0]["quantity"], 3)
+        self.assertEqual(items[0]["total"], "1050.00")
+        self.assertEqual(items[1]["name"], "Tuborg Beer")
+        self.assertEqual(items[1]["quantity"], 1)
+
+    def test_same_menu_item_at_different_prices_stays_separate(self):
+        items = group_bill_items([
+            {"menu_item_id": "beer-1", "name": "Gorkha Beer", "quantity": 1, "unit_price": "350.00", "total": "350.00"},
+            {"menu_item_id": "beer-1", "name": "Gorkha Beer", "quantity": 1, "unit_price": "375.00", "total": "375.00"},
+        ])
+        self.assertEqual(len(items), 2)
 
     def test_full_discount_produces_zero_total(self):
         totals = calculate_bill(
