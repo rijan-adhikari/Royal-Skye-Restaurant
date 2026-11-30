@@ -17,6 +17,37 @@ class BillingMathTests(unittest.TestCase):
         self.assertEqual(totals["service_charge_amount"], Decimal("90.00"))
         self.assertEqual(totals["grand_total"], Decimal("1107.00"))
 
+    def test_fixed_amount_discount_is_applied_before_tax(self):
+        totals = calculate_bill(
+            Decimal("1000.00"), Decimal("0"),
+            True, Decimal("13"), False, Decimal("0"),
+            Decimal("150.00"),
+        )
+        self.assertEqual(totals["discount_amount"], Decimal("150.00"))
+        self.assertEqual(totals["taxable_subtotal"], Decimal("850.00"))
+        self.assertEqual(totals["tax_amount"], Decimal("110.50"))
+        self.assertEqual(totals["grand_total"], Decimal("960.50"))
+
+    def test_percentage_and_fixed_discounts_can_be_combined(self):
+        totals = calculate_bill(
+            Decimal("1000.00"), Decimal("10"),
+            True, Decimal("13"), True, Decimal("10"),
+            Decimal("50.00"),
+        )
+        self.assertEqual(totals["discount_amount"], Decimal("150.00"))
+        self.assertEqual(totals["taxable_subtotal"], Decimal("850.00"))
+        self.assertEqual(totals["tax_amount"], Decimal("110.50"))
+        self.assertEqual(totals["service_charge_amount"], Decimal("85.00"))
+        self.assertEqual(totals["grand_total"], Decimal("1045.50"))
+
+    def test_discount_cannot_exceed_subtotal(self):
+        with self.assertRaises(Exception):
+            calculate_bill(
+                Decimal("100.00"), Decimal("10"),
+                True, Decimal("13"), False, Decimal("0"),
+                Decimal("91.00"),
+            )
+
     def test_full_discount_produces_zero_total(self):
         totals = calculate_bill(
             Decimal("500.00"), Decimal("100"),

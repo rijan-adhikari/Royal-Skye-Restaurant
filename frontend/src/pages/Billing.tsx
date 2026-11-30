@@ -17,6 +17,8 @@ export default function Billing() {
   const [merging, setMerging] = useState(false);
   const [method, setMethod] = useState("cash");
   const [amount, setAmount] = useState("");
+  const [secondPaymentMethod, setSecondPaymentMethod] = useState("qr");
+  const [secondPaymentAmount, setSecondPaymentAmount] = useState("");
   const [discountPercent, setDiscountPercent] = useState("0");
   const [discountAmount, setDiscountAmount] = useState("0");
   const [loyaltyPoints, setLoyaltyPoints] = useState("0");
@@ -151,7 +153,21 @@ export default function Billing() {
     const taxAmount = roundMoney(taxableSubtotal * taxRate / 100);
     const serviceAmount = roundMoney(taxableSubtotal * serviceRate / 100);
     const grandTotal = roundMoney(taxableSubtotal + taxAmount + serviceAmount);
-    let amountReceived = method === "credit" ? 0 : Number(amount || 0);
+    const primaryReceived = method === "credit" ? 0 : Number(amount || 0);
+    const secondaryReceived = Number(secondPaymentAmount || 0);
+    if (!Number.isFinite(primaryReceived) || primaryReceived < 0 || !Number.isFinite(secondaryReceived) || secondaryReceived < 0) {
+      setError("Enter valid non-negative amounts for each payment method.");
+      return;
+    }
+    if (method === secondPaymentMethod && secondaryReceived > 0) {
+      setError("Choose two different payment methods for a split payment.");
+      return;
+    }
+    if (method === "credit" && secondaryReceived > 0) {
+      setError("Customer credit cannot be combined as a tender. Record received payments and leave the balance on the customer account.");
+      return;
+    }
+    let amountReceived = primaryReceived + secondaryReceived;
     if (!Number.isFinite(amountReceived) || amountReceived < 0) {
       setError("Enter a valid amount received.");
       return;
@@ -159,9 +175,13 @@ export default function Billing() {
     // When a pre-discount amount is still in the payment field, automatically
     // adjust non-cash tenders to the discounted bill total instead of treating
     // the stale amount as an attempted QR overpayment.
-    if (amountReceived > grandTotal && method !== "cash") {
+    if (amountReceived > grandTotal && secondaryReceived === 0 && method !== "cash") {
       amountReceived = grandTotal;
       setAmount(grandTotal.toFixed(2));
+    }
+    if (amountReceived > grandTotal && (secondaryReceived > 0 || method !== "cash")) {
+      setError("Total received cannot exceed the bill when using split or non-cash payments. Adjust the payment amounts.");
+      return;
     }
     const remainingCredit = Math.max(0, grandTotal - amountReceived);
     const changeDue = Math.max(0, amountReceived - grandTotal);
@@ -211,11 +231,15 @@ export default function Billing() {
         discount_percent: Number(discountPercent || 0),
         discount_amount: Number(discountAmount || 0),
         loyalty_points_redeemed: Number(loyaltyPoints || 0),
-        payments: [{ method, amount: method === "credit" ? 0 : Number(amount) }],
+        payments: [
+          ...(method === "credit" ? [] : [{ method, amount: Number(amount || 0) }]),
+          ...(Number(secondPaymentAmount || 0) > 0 ? [{ method: secondPaymentMethod, amount: Number(secondPaymentAmount) }] : []),
+        ],
       });
       setResult(res.data);
       setPreview(null);
       setLoyaltyPoints("0");
+      setSecondPaymentAmount("");
       await loadData();
     } catch (e: any) {
       setError(e?.response?.data?.detail || "Failed to create bill");
@@ -259,9 +283,10 @@ export default function Billing() {
           </section>
           <section className="rounded-2xl border border-[#e9dfd5] bg-white p-5 shadow-sm">
             <div className="mb-4"><p className="text-[10px] font-bold uppercase tracking-widest text-[#9b7957]">02 / Payment</p><h2 className="mt-1 text-base font-extrabold">Payment details</h2></div>
-            <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-bold text-neutral-600">Payment method<select className="mt-1.5 w-full rounded-xl border px-3 py-3 text-sm" value={method} onChange={e=>{setMethod(e.target.value);setPreview(null);const selected=orders.find(o=>o.id===orderId);setAmount(e.target.value==="credit"?"0":(selected?.grand_total||""));}}><option value="cash">Cash</option><option value="qr">QR payment</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="credit">Customer credit</option></select></label><label className="block text-xs font-bold text-neutral-600">Amount received (NPR)<input type="number" min="0" step="0.01" disabled={method==="credit"} className="mt-1.5 w-full rounded-xl border px-3 py-3 text-sm disabled:opacity-50" value={amount} onChange={e=>{setAmount(e.target.value);setPreview(null);}}/></label></div>
-            <p className="mt-2 text-[11px] text-neutral-500">{method==="cash"?"Cash overpayment is returned as change.":method==="credit"?"This bill is recorded against the customer's credit balance.":"For QR, card or bank transfer, enter only the amount you have verified was received."}</p>
-            {method === "qr" && (
+            <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-bold text-neutral-600">Payment method<select className="mt-1.5 w-full rounded-xl border px-3 py-3 text-sm" value={method} onChange={e=>{setMethod(e.target.value);setPreview(null);if(e.target.value==="credit")setSecondPaymentAmount("");const selected=orders.find(o=>o.id===orderId);setAmount(e.target.value==="credit"?"0":(selected?.grand_total||""));}}><option value="cash">Cash</option><option value="qr">QR payment</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="credit">Customer credit</option></select></label><label className="block text-xs font-bold text-neutral-600">Amount received (NPR)<input type="number" min="0" step="0.01" disabled={method==="credit"} className="mt-1.5 w-full rounded-xl border px-3 py-3 text-sm disabled:opacity-50" value={amount} onChange={e=>{setAmount(e.target.value);setPreview(null);}}/></label></div>
+            <details className="mt-3 rounded-xl border border-[#eee7df] px-3 py-3" open={Number(secondPaymentAmount)>0}><summary className="cursor-pointer text-xs font-bold text-[#6c5544]">Add another payment method (split payment)</summary><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="block text-xs font-bold text-neutral-600">Payment method 2<select className="mt-1.5 w-full rounded-xl border px-3 py-3 text-sm" value={secondPaymentMethod} onChange={e=>{setSecondPaymentMethod(e.target.value);setPreview(null);}}><option value="cash">Cash</option><option value="qr">QR payment</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option></select></label><label className="block text-xs font-bold text-neutral-600">Amount received (NPR)<input type="number" min="0" step="0.01" className="mt-1.5 w-full rounded-xl border px-3 py-3 text-sm" value={secondPaymentAmount} placeholder="0.00" onChange={e=>{setSecondPaymentAmount(e.target.value);setPreview(null);}}/></label></div><p className="mt-2 text-[11px] text-neutral-500">Example: NPR 1,000 via QR + NPR 500 cash. Both payments are saved against this one bill.</p></details>
+            <p className="mt-2 text-[11px] text-neutral-500">{method==="cash" && !Number(secondPaymentAmount)?"Cash overpayment is returned as change.":method==="credit"?"This bill is recorded against the customer's credit balance.":"Enter only amounts verified as received. Any unpaid balance is assigned to the selected customer."}</p>
+            {(method === "qr" || (secondPaymentMethod === "qr" && Number(secondPaymentAmount) > 0)) && (
             <div className="mt-3 rounded-xl border border-[#e8ded2] bg-[#faf7f3] p-3">
               <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-bold text-[#594638]">Restaurant payment QR</p><p className="mt-1 text-[11px] text-neutral-500">{paymentQr ? "Show the saved restaurant QR for customers to scan." : "No QR uploaded yet. An admin can add it in Admin Controls → Business Settings."}</p></div>
                 <button type="button" onClick={() => setShowPaymentQr(v => !v)} className="shrink-0 rounded-lg bg-[#342923] px-4 py-2.5 text-xs font-bold text-white">{showPaymentQr ? "Hide QR" : "Show QR"}</button>
@@ -269,7 +294,7 @@ export default function Billing() {
               {showPaymentQr && (paymentQr ? <div className="mt-3 rounded-lg border border-[#eee7df] bg-white p-3 text-center"><img src={paymentQr} alt="Royal Skye payment QR code" className="mx-auto max-h-64 max-w-full object-contain" /><p className="mt-2 text-[10px] text-neutral-500">Customer can scan using a supported banking or wallet app. Confirm the credit in the bank or wallet account before continuing. A payment screenshot alone is not verification.</p></div> : <p className="mt-3 rounded-lg bg-white p-3 text-xs text-[#8a5941]">QR image not configured. Upload the restaurant QR in Admin Controls → Business Settings, then save the settings.</p>)}
             </div>
             )}
-            <details className="mt-4 border-t border-[#eee7df] pt-4" open={method === "credit" || (!!orderId && Number(amount || 0) < Number(orders.find(o => o.id === orderId)?.grand_total || 0))}>
+            <details className="mt-4 border-t border-[#eee7df] pt-4" open={method === "credit" || (!!orderId && (Number(amount || 0) + Number(secondPaymentAmount || 0)) < Number(orders.find(o => o.id === orderId)?.grand_total || 0))}>
               <summary className="cursor-pointer text-xs font-bold text-[#6c5544]">Customer account (needed for credit or partial payment)</summary>
               <div className="mt-3"><label className="block text-xs font-bold text-neutral-600">Customer for credit / partial payment<input className="mt-1.5 w-full rounded-xl border px-3 py-3 text-sm" placeholder="Search customer by name or phone" value={customerSearch} onChange={e=>updateCustomerSearch(e.target.value)}/></label>
               {customerSearch&&<div className="mt-2 max-h-32 overflow-y-auto rounded-xl border">{matchingCustomers.map(customer=><button type="button" key={customer.id} onClick={()=>{setCustomerId(customer.id);setCustomerSearch(customer.name);setPreview(null);}} className={"block w-full border-b px-3 py-2 text-left text-xs "+(customer.id===customerId?"bg-[#f4eee5] font-bold":"hover:bg-[#faf7f3]")}>{customer.name}{customer.phone?" · "+customer.phone:""}</button>)}{matchingCustomers.length===0&&<p className="p-3 text-xs text-neutral-500">No customer found.</p>}</div>}
