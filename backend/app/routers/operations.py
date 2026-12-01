@@ -460,7 +460,15 @@ def save_recipe(payload: RecipeUpdate, db: Session = Depends(get_db), user=Depen
 
 @router.get("/expenses")
 def list_detailed_expenses(db: Session = Depends(get_db), user=Depends(require_roles(*MANAGERS))):
-    rows = db.execute(text("""SELECT e.*,s.name supplier_name FROM expenses e LEFT JOIN suppliers s ON s.id=e.supplier_id
+    rows = db.execute(text("""SELECT e.*,s.name supplier_name,
+        COALESCE(pay.payments,'[]'::json) payments
+        FROM expenses e LEFT JOIN suppliers s ON s.id=e.supplier_id
+        LEFT JOIN LATERAL (
+            SELECT json_agg(json_build_object('id',sp.id,'amount',sp.amount,'payment_method',sp.payment_method,
+                'payment_date',sp.payment_date,'reference',sp.reference,'notes',sp.notes)
+                ORDER BY sp.payment_date DESC,sp.created_at DESC) payments
+            FROM supplier_payments sp WHERE sp.expense_id=e.id
+        ) pay ON TRUE
         ORDER BY e.expense_date DESC LIMIT 500""")).mappings().all()
     return [dict(r) for r in rows]
 
@@ -501,8 +509,11 @@ def create_detailed_expense(payload: ExpenseCreate, db: Session = Depends(get_db
         since = settings_row["opening_balance_at"] if settings_row else datetime.min
         receipts = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM payments WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
         refunds = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM bill_refunds WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
-        qr_expenses = Decimal(str(db.execute(text("""SELECT COALESCE(SUM(amount_paid),0) FROM expenses
-            WHERE created_at>=:since"""), {"since": since}).scalar_one()))
+        qr_expenses = Decimal(str(db.execute(text("""(SELECT COALESCE(SUM(e.amount),0) FROM expenses e
+            WHERE e.created_at>=:since AND e.payment_status='paid' AND e.payment_method='qr'
+              AND NOT EXISTS (SELECT 1 FROM supplier_payments sp WHERE sp.expense_id=e.id))
+            + (SELECT COALESCE(SUM(sp.amount),0) FROM supplier_payments sp
+                JOIN expenses e ON e.id=sp.expense_id WHERE sp.payment_method='qr' AND e.created_at>=:since)"""), {"since": since}).scalar_one()))
         available = opening + receipts - refunds - qr_expenses
         if payload.amount > available:
             raise HTTPException(422, f"QR account expense exceeds available recorded balance of NPR {available}.")
@@ -572,7 +583,11 @@ def record_supplier_payment(expense_id: str, payload: SupplierPaymentCreate,
         since = settings_row["opening_balance_at"] if settings_row else datetime.min
         receipts = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM payments WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
         refunds = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM bill_refunds WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
-        qr_expenses = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount_paid),0) FROM expenses WHERE created_at>=:since"), {"since": since}).scalar_one()))
+        qr_expenses = Decimal(str(db.execute(text("(SELECT COALESCE(SUM(e.amount),0) FROM expenses e
+            WHERE e.created_at>=:since AND e.payment_status='paid' AND e.payment_method='qr'
+              AND NOT EXISTS (SELECT 1 FROM supplier_payments sp WHERE sp.expense_id=e.id))
+            + (SELECT COALESCE(SUM(sp.amount),0) FROM supplier_payments sp
+                JOIN expenses e ON e.id=sp.expense_id WHERE sp.payment_method='qr' AND e.created_at>=:since)"), {"since": since}).scalar_one()))
         available = opening + receipts - refunds - qr_expenses
         if payload.amount > available:
             raise HTTPException(422, f"QR account payment exceeds available recorded balance of NPR {available}.")
