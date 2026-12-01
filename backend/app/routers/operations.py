@@ -131,6 +131,14 @@ class ExpenseCreate(BaseModel):
     notes: str | None = None
 
 
+class SupplierPaymentCreate(BaseModel):
+    amount: Decimal = Field(gt=0)
+    payment_method: Literal["cash", "qr"]
+    payment_date: date = Field(default_factory=date.today)
+    reference: str | None = None
+    notes: str | None = None
+
+
 class AttendanceCreate(BaseModel):
     user_id: str
     notes: str | None = None
@@ -321,7 +329,10 @@ def inventory_history(item_id: str, db: Session = Depends(get_db), user=Depends(
 
 @router.get("/suppliers")
 def list_suppliers(db: Session = Depends(get_db), user=Depends(require_roles(*MANAGERS))):
-    rows = db.execute(text("SELECT * FROM suppliers WHERE is_active=TRUE ORDER BY name")).mappings().all()
+    rows = db.execute(text("""SELECT s.*,
+        COALESCE(SUM(e.amount-e.amount_paid),0) outstanding_balance
+        FROM suppliers s LEFT JOIN expenses e ON e.supplier_id=s.id
+        WHERE s.is_active=TRUE GROUP BY s.id ORDER BY s.name""")).mappings().all()
     return [dict(r) for r in rows]
 
 
@@ -490,17 +501,20 @@ def create_detailed_expense(payload: ExpenseCreate, db: Session = Depends(get_db
         since = settings_row["opening_balance_at"] if settings_row else datetime.min
         receipts = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM payments WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
         refunds = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM bill_refunds WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
-        qr_expenses = Decimal(str(db.execute(text("""SELECT COALESCE(SUM(amount),0) FROM expenses
-            WHERE payment_method='qr' AND payment_status='paid' AND created_at>=:since"""), {"since": since}).scalar_one()))
+        qr_expenses = Decimal(str(db.execute(text("""SELECT COALESCE(SUM(amount_paid),0) FROM expenses
+            WHERE created_at>=:since"""), {"since": since}).scalar_one()))
         available = opening + receipts - refunds - qr_expenses
         if payload.amount > available:
             raise HTTPException(422, f"QR account expense exceeds available recorded balance of NPR {available}.")
 
-    row = db.execute(text("""INSERT INTO expenses(id,category,description,amount,expense_date,created_by,department,
+    if payload.supplier_id and not db.execute(text("SELECT id FROM suppliers WHERE id=:id AND is_active=TRUE"), {"id": payload.supplier_id}).first():
+        raise HTTPException(404, "Supplier not found")
+    paid_amount = payload.amount if payload.payment_status == "paid" else Decimal("0")
+    row = db.execute(text("""INSERT INTO expenses(id,category,description,amount,amount_paid,expense_date,created_by,department,
         payment_status,payment_method,supplier_id,receipt_reference,notes,created_at)
-        VALUES(:id,:category,:description,:amount,:date,:user,:department,:status,:method,:supplier,:receipt,:notes,NOW()) RETURNING *"""),
+        VALUES(:id,:category,:description,:amount,:paid,:date,:user,:department,:status,:method,:supplier,:receipt,:notes,NOW()) RETURNING *"""),
         {"id": expense_id, "category": payload.category, "description": payload.description, "amount": payload.amount,
-         "date": payload.expense_date or datetime.utcnow(), "user": user.id, "department": payload.department,
+         "paid": paid_amount, "date": payload.expense_date or datetime.utcnow(), "user": user.id, "department": payload.department,
          "status": payload.payment_status, "method": payload.payment_method, "supplier": payload.supplier_id,
          "receipt": payload.receipt_reference, "notes": payload.notes}).mappings().first()
 
@@ -517,6 +531,80 @@ def create_detailed_expense(payload: ExpenseCreate, db: Session = Depends(get_db
     })
     db.commit()
     return dict(row)
+
+
+@router.get("/suppliers/unknown/expenses")
+def list_unknown_seller_expenses(db: Session = Depends(get_db), user=Depends(require_roles(*MANAGERS))):
+    rows = db.execute(text("""SELECT e.*, NULL::text AS supplier_name
+        FROM expenses e WHERE e.supplier_id IS NULL
+        ORDER BY e.expense_date DESC LIMIT 500""")).mappings().all()
+    return [dict(r) for r in rows]
+
+
+@router.post("/expenses/{expense_id}/payments")
+def record_supplier_payment(expense_id: str, payload: SupplierPaymentCreate,
+                            db: Session = Depends(get_db), user=Depends(require_roles(*MANAGERS))):
+    expense = db.execute(text("SELECT * FROM expenses WHERE id=:id FOR UPDATE"), {"id": expense_id}).mappings().first()
+    if not expense:
+        raise HTTPException(404, "Expense not found")
+    outstanding = Decimal(str(expense["amount"])) - Decimal(str(expense["amount_paid"] or 0))
+    if payload.amount > outstanding:
+        raise HTTPException(422, f"Payment exceeds the outstanding balance of NPR {outstanding}")
+
+    shift = None
+    if payload.payment_method == "cash":
+        shift = db.execute(text("""SELECT id,opening_float FROM cash_drawer_shifts
+            WHERE status='open' ORDER BY opened_at DESC LIMIT 1 FOR UPDATE""")).mappings().first()
+        if not shift:
+            raise HTTPException(409, "Open a cash drawer session before recording a cash supplier payment.")
+        totals = db.execute(text("""SELECT entry_type,COALESCE(SUM(amount),0) amount
+            FROM cash_drawer_entries WHERE shift_id=:shift GROUP BY entry_type"""),
+            {"shift": shift["id"]}).mappings().all()
+        values = {r["entry_type"]: Decimal(str(r["amount"])) for r in totals}
+        available = (Decimal(str(shift["opening_float"])) + values.get("sale", Decimal(0))
+            + values.get("cash_in", Decimal(0)) - values.get("refund", Decimal(0))
+            - values.get("cash_out", Decimal(0)) - values.get("payout", Decimal(0)))
+        if payload.amount > available:
+            raise HTTPException(422, f"Cash payment exceeds available drawer cash of NPR {available}.")
+    else:
+        settings_row = db.execute(text("SELECT opening_balance,opening_balance_at FROM qr_account_settings WHERE id=1 FOR UPDATE")).mappings().first()
+        opening = Decimal(str(settings_row["opening_balance"])) if settings_row else Decimal("0")
+        since = settings_row["opening_balance_at"] if settings_row else datetime.min
+        receipts = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM payments WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
+        refunds = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM bill_refunds WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
+        qr_expenses = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount_paid),0) FROM expenses WHERE created_at>=:since"), {"since": since}).scalar_one()))
+        available = opening + receipts - refunds - qr_expenses
+        if payload.amount > available:
+            raise HTTPException(422, f"QR account payment exceeds available recorded balance of NPR {available}.")
+
+    payment = db.execute(text("""INSERT INTO supplier_payments(expense_id,amount,payment_method,payment_date,reference,notes,created_by)
+        VALUES(:expense,:amount,:method,:date,:reference,:notes,:user) RETURNING *"""),
+        {"expense": expense_id, "amount": payload.amount, "method": payload.payment_method,
+         "date": payload.payment_date, "reference": payload.reference, "notes": payload.notes, "user": user.id}).mappings().first()
+    new_paid = Decimal(str(expense["amount_paid"] or 0)) + payload.amount
+    new_status = "paid" if new_paid >= Decimal(str(expense["amount"])) else "partial"
+    db.execute(text("UPDATE expenses SET amount_paid=:paid,payment_status=:status WHERE id=:id"),
+               {"paid": new_paid, "status": new_status, "id": expense_id})
+    if payload.payment_method == "cash":
+        db.execute(text("""INSERT INTO cash_drawer_entries(shift_id,entry_type,amount,reference,notes,created_by)
+            VALUES(:shift,'cash_out',:amount,:reference,:notes,:user)"""),
+            {"shift": shift["id"], "amount": payload.amount,
+             "reference": payload.reference or f"Supplier payment: {expense['description'][:80]}",
+             "notes": payload.notes or f"Supplier payment for expense {expense_id}", "user": user.id})
+    db.execute(text("INSERT INTO audit_logs(id,user_id,action,details) VALUES(:id,:user,'supplier.payment.recorded',:details)"),
+        {"id": str(uuid.uuid4()), "user": user.id,
+         "details": f"Recorded {payload.payment_method} supplier payment NPR {payload.amount} for {expense['description']}"})
+    db.commit()
+    return {"payment": dict(payment), "amount_paid": str(new_paid),
+            "outstanding_balance": str(max(Decimal(str(expense["amount"]))-new_paid, Decimal("0"))),
+            "payment_status": new_status}
+
+
+@router.get("/expenses/{expense_id}/payments")
+def list_supplier_payments(expense_id: str, db: Session = Depends(get_db), user=Depends(require_roles(*MANAGERS))):
+    rows = db.execute(text("""SELECT * FROM supplier_payments
+        WHERE expense_id=:id ORDER BY payment_date DESC, created_at DESC"""), {"id": expense_id}).mappings().all()
+    return [dict(r) for r in rows]
 
 
 @router.get("/reports/profit-loss")
