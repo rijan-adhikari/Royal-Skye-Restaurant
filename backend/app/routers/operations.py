@@ -569,8 +569,16 @@ def record_supplier_payment(expense_id: str, payload: SupplierPaymentCreate,
         if not shift:
             raise HTTPException(409, "Open a cash drawer session before recording a cash supplier payment.")
         totals = db.execute(text("""SELECT entry_type,COALESCE(SUM(amount),0) amount
-            FROM cash_drawer_entries WHERE shift_id=:shift GROUP BY entry_type"""),
-            {"shift": shift["id"]}).mappings().all()
+            FROM cash_drawer_entries e WHERE e.shift_id=:shift
+            AND NOT ((e.entry_type='sale' AND EXISTS (
+                SELECT 1 FROM bills b WHERE b.bill_number=e.reference
+                AND EXISTS (SELECT 1 FROM payments p WHERE p.bill_id=b.id AND p.method='qr' AND p.amount=e.amount)
+                AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.bill_id=b.id AND p.method='cash' AND p.amount=e.amount)))
+            OR (e.entry_type='refund' AND EXISTS (
+                SELECT 1 FROM bills b WHERE b.bill_number=e.reference
+                AND EXISTS (SELECT 1 FROM bill_refunds r WHERE r.bill_id=b.id AND r.method='qr' AND r.amount=e.amount)
+                AND NOT EXISTS (SELECT 1 FROM bill_refunds r WHERE r.bill_id=b.id AND r.method='cash' AND r.amount=e.amount))))
+            GROUP BY entry_type"""), {"shift": shift["id"]}).mappings().all()
         values = {r["entry_type"]: Decimal(str(r["amount"])) for r in totals}
         available = (Decimal(str(shift["opening_float"])) + values.get("sale", Decimal(0))
             + values.get("cash_in", Decimal(0)) - values.get("refund", Decimal(0))
@@ -583,11 +591,11 @@ def record_supplier_payment(expense_id: str, payload: SupplierPaymentCreate,
         since = settings_row["opening_balance_at"] if settings_row else datetime.min
         receipts = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM payments WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
         refunds = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM bill_refunds WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
-        qr_expenses = Decimal(str(db.execute(text("(SELECT COALESCE(SUM(e.amount),0) FROM expenses e
+        qr_expenses = Decimal(str(db.execute(text("""(SELECT COALESCE(SUM(e.amount),0) FROM expenses e
             WHERE e.created_at>=:since AND e.payment_status='paid' AND e.payment_method='qr'
               AND NOT EXISTS (SELECT 1 FROM supplier_payments sp WHERE sp.expense_id=e.id))
             + (SELECT COALESCE(SUM(sp.amount),0) FROM supplier_payments sp
-                JOIN expenses e ON e.id=sp.expense_id WHERE sp.payment_method='qr' AND e.created_at>=:since)"), {"since": since}).scalar_one()))
+                WHERE sp.payment_method='qr' AND sp.created_at>=:since)"""), {"since": since}).scalar_one()))
         available = opening + receipts - refunds - qr_expenses
         if payload.amount > available:
             raise HTTPException(422, f"QR account payment exceeds available recorded balance of NPR {available}.")
