@@ -513,7 +513,7 @@ def create_detailed_expense(payload: ExpenseCreate, db: Session = Depends(get_db
             WHERE e.created_at>=:since AND e.payment_status='paid' AND e.payment_method='qr'
               AND NOT EXISTS (SELECT 1 FROM supplier_payments sp WHERE sp.expense_id=e.id))
             + (SELECT COALESCE(SUM(sp.amount),0) FROM supplier_payments sp
-                JOIN expenses e ON e.id=sp.expense_id WHERE sp.payment_method='qr' AND e.created_at>=:since)"""), {"since": since}).scalar_one()))
+                WHERE sp.payment_method='qr' AND sp.created_at>=:since)"""), {"since": since}).scalar_one()))
         available = opening + receipts - refunds - qr_expenses
         if payload.amount > available:
             raise HTTPException(422, f"QR account expense exceeds available recorded balance of NPR {available}.")
