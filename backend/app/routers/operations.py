@@ -509,7 +509,7 @@ def create_detailed_expense(payload: ExpenseCreate, db: Session = Depends(get_db
         since = settings_row["opening_balance_at"] if settings_row else datetime.min
         receipts = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM payments WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
         refunds = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM bill_refunds WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
-        qr_expenses = Decimal(str(db.execute(text("""(SELECT COALESCE(SUM(e.amount),0) FROM expenses e
+        qr_expenses = Decimal(str(db.execute(text("""SELECT (SELECT COALESCE(SUM(e.amount),0) FROM expenses e
             WHERE e.created_at>=:since AND e.payment_status='paid' AND e.payment_method='qr'
               AND NOT EXISTS (SELECT 1 FROM supplier_payments sp WHERE sp.expense_id=e.id))
             + (SELECT COALESCE(SUM(sp.amount),0) FROM supplier_payments sp
@@ -591,7 +591,7 @@ def record_supplier_payment(expense_id: str, payload: SupplierPaymentCreate,
         since = settings_row["opening_balance_at"] if settings_row else datetime.min
         receipts = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM payments WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
         refunds = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM bill_refunds WHERE method='qr' AND created_at>=:since"), {"since": since}).scalar_one()))
-        qr_expenses = Decimal(str(db.execute(text("""(SELECT COALESCE(SUM(e.amount),0) FROM expenses e
+        qr_expenses = Decimal(str(db.execute(text("""SELECT (SELECT COALESCE(SUM(e.amount),0) FROM expenses e
             WHERE e.created_at>=:since AND e.payment_status='paid' AND e.payment_method='qr'
               AND NOT EXISTS (SELECT 1 FROM supplier_payments sp WHERE sp.expense_id=e.id))
             + (SELECT COALESCE(SUM(sp.amount),0) FROM supplier_payments sp
