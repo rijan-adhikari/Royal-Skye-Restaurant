@@ -9,7 +9,6 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Tables = lazy(() => import("./pages/Tables"));
 const POS = lazy(() => import("./pages/POS"));
 const Billing = lazy(() => import("./pages/Billing"));
-const Credit = lazy(() => import("./pages/Credit"));
 const Operations = lazy(() => import("./pages/Operations"));
 const Admin = lazy(() => import("./pages/Admin"));
 const AdminControls = lazy(() => import("./pages/AdminControls"));
@@ -74,39 +73,57 @@ function Shell({ children }: { children: React.ReactNode }) {
   const isManager = role === "admin" || role === "manager";
   // Keep the first-stage restaurant workflow focused; advanced tools remain available inside their relevant screens.
   // Flat, role-specific navigation: each destination opens its own workspace rather than a tab inside another panel.
-  const navigation: NavItem[] = [
-    ...(["admin", "manager", "cashier"].includes(role || "") ? [{ to: "/dashboard", label: t("Overview"), icon: "overview" }] : []),
-    { to: "/tables", label: t("Tables & Orders"), icon: "tables" },
-    ...(["admin", "manager", "cashier"].includes(role || "") ? [
-      { to: "/billing", label: t("Checkout"), icon: "billing" },
-      { to: "/credit", label: t("Customer Credit"), icon: "credit" },
-    ] : []),
-    ...(isManager ? [
-      { to: "/menu", label: t("Menu"), icon: "master" },
-      { to: "/customers", label: t("Customers"), icon: "staff" },
-      { to: "/inventory", label: t("Inventory"), icon: "inventory" },
-      { to: "/expenses", label: t("Expenses"), icon: "expenses" },
-      { to: "/cash-drawer", label: t("Cash Drawer"), icon: "cash" },
-      { to: "/service-orders", label: t("Service Orders"), icon: "reservations" },
-      { to: "/reservations", label: t("Reservations"), icon: "reservations" },
-    ] : []),
+  const groups = [
+    {
+      label: t("My workspace"),
+      items: [
+        ...(["admin", "manager", "cashier"].includes(role || "") ? [{ to: "/dashboard", label: t("Overview"), icon: "overview" }] : []),
+        { to: "/tables", label: t("Tables & Orders"), icon: "tables" },
+        ...(["admin", "manager", "cashier"].includes(role || "") ? [{ to: "/billing", label: t("Checkout"), icon: "billing" }] : []),
+      ],
+    },
+    ...(isManager ? [{
+      label: t("Operations"),
+      items: [
+        { to: "/menu", label: t("Menu"), icon: "master" },
+        { to: "/customers", label: t("Customers"), icon: "staff" },
+        { to: "/inventory", label: t("Inventory"), icon: "inventory" },
+        { to: "/expenses", label: t("Expenses"), icon: "expenses" },
+        { to: "/cash-drawer", label: t("Cash Drawer"), icon: "cash" },
+        { to: "/service-orders", label: t("Service Orders"), icon: "reservations" },
+      ],
+    }] : []),
     ...(role === "admin" ? [
-      { to: "/staff", label: t("Staff Accounts"), icon: "staff" },
-      { to: "/attendance", label: t("Staff & Attendance"), icon: "staff" },
-      { to: "/payroll", label: t("Payroll"), icon: "payroll" },
-      { to: "/sales", label: t("Sales Register"), icon: "billing" },
-      { to: "/reports", label: t("Reports"), icon: "reports" },
-      { to: "/suppliers", label: t("Supplier Ledger"), icon: "master" },
-      { to: "/audit", label: t("Audit Trail"), icon: "reports" },
-      { to: "/loyalty", label: t("Loyalty"), icon: "staff" },
-      { to: "/account", label: t("Account"), icon: "cash" },
-      { to: "/backup", label: t("Backup & Restore"), icon: "controls" },
-      { to: "/settings", label: t("Settings"), icon: "controls" },
-    ] : role === "manager" ? [
-      { to: "/backup", label: t("Backup & Restore"), icon: "controls" },
-    ] : []),
+      {
+        label: t("Staff"),
+        items: [
+          { to: "/staff", label: "1. Staff Accounts", icon: "staff" },
+          { to: "/payroll", label: "2. Payroll", icon: "payroll" },
+          { to: "/attendance", label: "3. Staff Attendance", icon: "staff" },
+        ],
+      },
+      {
+        label: t("Accounts & Settings"),
+        items: [
+          { to: "/backup", label: "1. Backup & Restore", icon: "controls" },
+          { to: "/settings", label: "2. Settings", icon: "controls" },
+          { to: "/reports", label: "3. Account Report", icon: "reports" },
+        ],
+      },
+      {
+        label: t("Administration"),
+        items: [
+          { to: "/sales", label: t("Sales Register"), icon: "billing" },
+          { to: "/suppliers", label: t("Supplier Ledger"), icon: "master" },
+          { to: "/audit", label: t("Audit Trail"), icon: "reports" },
+          { to: "/loyalty", label: t("Loyalty"), icon: "staff" },
+        ],
+      },
+    ] : role === "manager" ? [{
+      label: t("Accounts & Settings"),
+      items: [{ to: "/backup", label: "1. Backup & Restore", icon: "controls" }],
+    }] : []),
   ];
-  const groups = [{ label: t("My workspace"), items: navigation }];
   const activeItem = groups.flatMap(group => group.items).find(item =>
     item.to.split("?")[0] === location.pathname &&
     (item.panel ? item.panel === (new URLSearchParams(location.search).get("panel") || "menu") : item.tab ? item.tab === currentTab : !currentTab)
@@ -218,19 +235,12 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/credit"
-        element={
-          <ProtectedRoute allowedRoles={["admin", "manager", "cashier"]}>
-            <Shell><Credit /></Shell>
-          </ProtectedRoute>
-        }
-      />
+      <Route path="/credit" element={<Navigate to="/customers" replace />} />
       <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin", "manager"]}><Shell><Admin /></Shell></ProtectedRoute>} />
       {["/menu", "/customers"].map((path) => <Route key={path} path={path} element={<ProtectedRoute allowedRoles={["admin", "manager"]}><Shell><Admin /></Shell></ProtectedRoute>} />)}
       <Route path="/staff" element={<ProtectedRoute allowedRoles={["admin"]}><Shell><Admin /></Shell></ProtectedRoute>} />
       <Route path="/admin-controls" element={<ProtectedRoute allowedRoles={["admin", "manager"]}><Shell><AdminControls /></Shell></ProtectedRoute>} />
-      {["/inventory", "/expenses", "/cash-drawer", "/service-orders", "/reservations", "/payroll", "/attendance"].map((path) => <Route key={path} path={path} element={<ProtectedRoute allowedRoles={path === "/payroll" ? ["admin"] : ["admin", "manager"]}><Shell><Operations /></Shell></ProtectedRoute>} />)}
+      {["/inventory", "/expenses", "/cash-drawer", "/service-orders", "/payroll", "/attendance"].map((path) => <Route key={path} path={path} element={<ProtectedRoute allowedRoles={path === "/payroll" ? ["admin"] : ["admin", "manager"]}><Shell><Operations /></Shell></ProtectedRoute>} />)}
       <Route path="/operations" element={<ProtectedRoute allowedRoles={["admin", "manager"]}><Shell><Operations /></Shell></ProtectedRoute>} />
       {["/sales", "/reports", "/backup", "/settings", "/suppliers", "/audit", "/loyalty", "/account"].map((path) => <Route key={path} path={path} element={<ProtectedRoute allowedRoles={path === "/backup" ? ["admin", "manager"] : ["admin"]}><Shell><AdminControls /></Shell></ProtectedRoute>} />)}
       <Route path="*" element={<Navigate to={token ? "/dashboard" : "/login"} />} />
