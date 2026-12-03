@@ -2143,3 +2143,35 @@ html[data-theme="dark"] * { scrollbar-color: #49635e #111b1d; }
     background:#176b5b!important;color:#fff!important;border-color:#176b5b!important;
   }
 }
+
+
+/* Final dark theme palette: true black workspace with colorful teal and gold accents. */
+html[data-theme="dark"] body,
+html[data-theme="dark"] #root,
+html[data-theme="dark"] .rs-app-shell,
+html[data-theme="dark"] .rs-app-shell main {
+  background: #000000 !important;
+}
+html[data-theme="dark"] .rs-app-shell main > .sticky {
+  background: rgba(0,0,0,.94) !important;
+  border-color: rgba(101,230,194,.24) !important;
+}
+html[data-theme="dark"] .rs-app-shell > aside {
+  background: linear-gradient(180deg,#05090a 0%,#080f10 55%,#020505 100%) !important;
+}
+html[data-theme="dark"] .rs-app-shell main .billing-page .bill-preview-card {
+  background: #f8fbf9 !important;
+  color: #172522 !important;
+  border: 1px solid #cbd9d3 !important;
+  box-shadow: 0 14px 36px rgba(0,0,0,.38), inset 0 1px #fff !important;
+}
+html[data-theme="dark"] .rs-app-shell main .billing-page .bill-preview-card :is(p,span,b,strong,small) {
+  color: #172522 !important;
+}
+html[data-theme="dark"] .rs-app-shell main .billing-page .bill-preview-card p.text-\\[10px\\] {
+  color: #52645d !important;
+}
+html[data-theme="dark"] .rs-app-shell main .billing-page .bill-preview-card button {
+  background: linear-gradient(105deg,#087f70,#22c7a2) !important;
+  color: #00110e !important;
+}
