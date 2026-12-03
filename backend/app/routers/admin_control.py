@@ -113,6 +113,28 @@ def _inspect_database_backup(backup_path: Path) -> dict:
     }
 
 
+@router.get("/backup/sql")
+def download_database_sql_backup(user=Depends(require_roles(*ADMIN))):
+    """Download a plain-text SQL export of the live Royal Skye database."""
+    backup_dir = Path(__file__).resolve().parents[2] / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    filename = "royal-skye-" + datetime.utcnow().strftime("%Y%m%d-%H%M%S") + ".sql"
+    destination = backup_dir / filename
+    args, env = _pg_args()
+    try:
+        with destination.open("wb") as output:
+            subprocess.run(
+                ["pg_dump", *args, "--format=plain", "--no-owner", "--no-acl"],
+                stdout=output, stderr=subprocess.PIPE,
+                env={**__import__("os").environ, **env},
+                check=True, timeout=900,
+            )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+        destination.unlink(missing_ok=True)
+        raise HTTPException(500, "SQL database export failed. Check database connectivity and server logs.")
+    return FileResponse(destination, filename=filename, media_type="application/sql")
+
+
 @router.get("/backup")
 def download_database_backup(user=Depends(require_roles(*ADMIN))):
     backup_dir = Path(__file__).resolve().parents[2] / "backups"
