@@ -13,6 +13,7 @@ from app.database import get_db
 from app import models
 from app.deps import require_roles
 from app.transaction_register import ensure_register
+from app.billing_math import group_bill_items
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -90,9 +91,9 @@ def _sales_details_for_period(db: Session, start: datetime, end: datetime):
         customer = db.query(models.Customer).filter(models.Customer.id == bill.customer_id).first() if bill.customer_id else None
         service = db.execute(text("SELECT service_type,customer_name,phone FROM order_service_details WHERE order_id=:id"),
                              {"id": bill.order_id}).mappings().first()
-        items = db.execute(text("""SELECT mi.name,oi.quantity,oi.unit_price,(oi.quantity * oi.unit_price) total
+        items = db.execute(text("""SELECT oi.menu_item_id,mi.name,oi.quantity,oi.unit_price,(oi.quantity * oi.unit_price) total
             FROM order_items oi JOIN menu_items mi ON mi.id=oi.menu_item_id
-            WHERE oi.order_id=:order_id AND oi.is_cancelled=FALSE ORDER BY mi.name"""),
+            WHERE oi.order_id=:order_id AND oi.is_cancelled=FALSE ORDER BY mi.name,oi.unit_price"""),
             {"order_id": bill.order_id}).mappings().all()
         sale_sequence = db.execute(text("""SELECT sequence_number FROM daily_transaction_register
             WHERE source_type='sale' AND source_id=:bill"""), {"bill": bill.id}).scalar()
@@ -135,7 +136,13 @@ def _sales_details_for_period(db: Session, start: datetime, end: datetime):
             "collected_amount": str(collected.get(str(bill.id), 0)),
             "amount_paid": str(bill.amount_paid), "outstanding_amount": str(bill.outstanding_amount),
             "payments": payment_rows,
-            "items": [{**dict(item), "unit_price": str(item["unit_price"]), "total": str(item["total"])} for item in items],
+            "items": group_bill_items([{
+                "menu_item_id": str(item["menu_item_id"]),
+                "name": item["name"],
+                "quantity": item["quantity"],
+                "unit_price": str(item["unit_price"]),
+                "total": str(item["total"]),
+            } for item in items]),
         })
     return result
 
