@@ -14,6 +14,28 @@ const field = "w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 te
 const primary = "rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50";
 const panel = "rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm";
 const money = (v: any) => "Rs. " + Number(v || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const parseUtcTimestamp = (value: any): Date => {
+  const raw = String(value ?? "");
+  return new Date(/(?:Z|[+-]\\d{2}:?\\d{2})$/i.test(raw) ? raw : raw + "Z");
+};
+const formatNepalDateTime = (value: any) => {
+  const date = parseUtcTimestamp(value);
+  if (!Number.isFinite(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kathmandu", year: "numeric", month: "short", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true,
+  }).format(date) + " NPT";
+};
+const formatElapsed = (openedAt: any, now: number) => {
+  const opened = parseUtcTimestamp(openedAt).getTime();
+  if (!Number.isFinite(opened)) return "—";
+  const seconds = Math.max(0, Math.floor((now - opened) / 1000));
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = seconds % 60;
+  return [days ? days + "d" : "", hours ? hours + "h" : "", minutes ? minutes + "m" : "", days ? "" : secs + "s"].filter(Boolean).join(" ");
+};
 
 export default function AdminControl({ visibleTabs, embedded = false, managerView = false, initialTab, hideNavigation = false }: AdminControlProps) {
   const { role } = useAuth();
@@ -51,6 +73,7 @@ export default function AdminControl({ visibleTabs, embedded = false, managerVie
   const [backupFile, setBackupFile] = useState<File | null>(null);
   const [restorePreview, setRestorePreview] = useState<any>(null);
   const [restoreConfirmation, setRestoreConfirmation] = useState("");
+  const [clockNow, setClockNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -90,6 +113,10 @@ export default function AdminControl({ visibleTabs, embedded = false, managerVie
     catch (e: any) { setError(apiErrorMessage(e, `Could not load ${period} sales details.`)); }
     finally { setBusy(false); }
   };
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   useEffect(() => { load().catch(() => setError("Could not load administration data.")); }, []);
   useEffect(() => { if (!availableTabs.includes(tab)) setTab(availableTabs[0] ?? "cash"); }, [availableTabs.join(","), tab]);
   useEffect(() => { if (initialTab && availableTabs.includes(initialTab as Tab)) setTab(initialTab as Tab); }, [initialTab, availableTabs.join(",")]);
@@ -383,7 +410,7 @@ export default function AdminControl({ visibleTabs, embedded = false, managerVie
       </section>
       <section className={panel}>
         {shift && <div className="mb-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold text-lg">Session cash movements</h2><div className="flex flex-wrap items-center gap-2"><span className="text-xs text-neutral-500">{(shift.cash_entries || []).length} record(s)</span> onClick={assignUnassignedCashToOpenShift} className="rounded-lg bg-[#7b2926] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Assign unlinked cash to this open shift</button>}</div></div>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold text-lg">Session cash movements</h2><p className="mt-1 text-xs text-neutral-500">Opened {formatNepalDateTime(shift.opened_at)} · Running for {formatElapsed(shift.opened_at, clockNow)}</p></div><div className="flex flex-wrap items-center gap-2"><span className="text-xs text-neutral-500">{(shift.cash_entries || []).length} record(s)</span><span className="text-xs font-semibold text-neutral-600">Nepal time: {new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kathmandu", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true }).format(new Date(clockNow))}</span></div></div>
           <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-neutral-500"><th className="py-2">Time</th><th>Type</th><th>Reference / notes</th><th>Amount</th><th>Actions</th></tr></thead><tbody>
             {(shift.cash_entries || []).map((entry: any) => <React.Fragment key={entry.id}>
               <tr className="border-b align-top"><td className="py-2 whitespace-nowrap">{new Date(entry.created_at).toLocaleString()}</td><td className="capitalize">{entry.entry_type.replace("_", " ")}</td><td>{entry.reference || "—"}{entry.notes ? <p className="text-xs text-neutral-500">{entry.notes}</p> : null}</td><td>{money(entry.amount)}</td><td><div className="flex gap-2">{entry.expense_id ? <span className="text-[10px] font-semibold text-neutral-400">Linked expense</span> : canAdminEditCash && <>{entry.entry_type === "sale" ? <button type="button" disabled={busy} onClick={() => correctSystemSaleEntry(entry, shift.id)} className="rounded-lg border px-2 py-1 text-xs font-semibold">Edit payment</button> : <button type="button" disabled={busy || !["cash_in","cash_out","payout"].includes(entry.entry_type)} onClick={() => editCashEntry(entry)} className="rounded-lg border px-2 py-1 text-xs font-semibold">Edit</button>}<button type="button" disabled={busy || !["cash_in","cash_out","payout","sale","refund"].includes(entry.entry_type)} onClick={() => deleteCashEntry(entry)} className="rounded-lg bg-red-700 px-2 py-1 text-xs font-semibold text-white">Delete</button></>}</div></td></tr>
