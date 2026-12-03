@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, date, time as datetime_time, timedelta, timezone
 from zoneinfo import ZoneInfo
+import nepali_datetime
 from io import BytesIO
 from pathlib import Path
 import subprocess
@@ -26,6 +27,22 @@ router = APIRouter(prefix="/api/admin", tags=["administration"])
 ADMIN = (models.RoleName.admin,)
 MANAGERS = (models.RoleName.admin, models.RoleName.manager)
 CASHIERS = (models.RoleName.admin, models.RoleName.manager, models.RoleName.cashier)
+
+
+@router.get("/clock")
+def admin_clock(user=Depends(require_roles(*CASHIERS))):
+    """Return an authoritative UTC instant and its Nepal-local calendar dates."""
+    now_utc = datetime.now(timezone.utc)
+    now_nepal = now_utc.astimezone(ZoneInfo("Asia/Kathmandu"))
+    bs_date = nepali_datetime.date.from_datetime_date(now_nepal.date())
+    return {
+        "epoch_ms": int(now_utc.timestamp() * 1000),
+        "utc": now_utc.isoformat().replace("+00:00", "Z"),
+        "nepal_time": now_nepal.isoformat(),
+        "gregorian_date": now_nepal.date().isoformat(),
+        "bs_date": bs_date.strftime("%Y-%m-%d"),
+        "bs_date_ne": bs_date.strftime("%K-%n-%D"),
+    }
 
 
 def _pg_args() -> tuple[list[str], dict[str, str]]:
