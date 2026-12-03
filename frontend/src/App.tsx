@@ -73,7 +73,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const isManager = role === "admin" || role === "manager";
   // Keep the first-stage restaurant workflow focused; advanced tools remain available inside their relevant screens.
   // Flat, role-specific navigation: each destination opens its own workspace rather than a tab inside another panel.
-  const groups = [
+  const groups: { label: string; items: NavItem[] }[] = [
     {
       label: t("My workspace"),
       items: [
