@@ -16,7 +16,7 @@ const panel = "rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm";
 const money = (v: any) => "Rs. " + Number(v || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const parseUtcTimestamp = (value: any): Date => {
   const raw = String(value ?? "");
-  return new Date(/(?:Z|[+-]\\d{2}:?\\d{2})$/i.test(raw) ? raw : raw + "Z");
+  return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : raw + "Z");
 };
 const formatNepalDateTime = (value: any) => {
   const date = parseUtcTimestamp(value);
