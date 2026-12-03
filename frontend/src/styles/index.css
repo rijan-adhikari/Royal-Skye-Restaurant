@@ -2101,3 +2101,45 @@ html[data-theme="dark"] * { scrollbar-color: #49635e #111b1d; }
 @media (max-width: 640px) {
   .rs-app-shell main .sticky.top-0 { padding-top: env(safe-area-inset-top, 0px); }
 }
+
+
+/* Dark-mode bill legibility: keep preview and issued receipt on clear paper surfaces. */
+@media screen {
+  html[data-theme="dark"] .billing-page .bill-preview-card {
+    background:#f8fbf9!important;
+    color:#172522!important;
+    border:1px solid #cbd9d3!important;
+    box-shadow:0 12px 30px rgba(0,0,0,.24),inset 0 1px #fff!important;
+  }
+  html[data-theme="dark"] .billing-page .bill-preview-card :is(p,span,b,strong,small) {
+    color:#172522!important;
+  }
+  html[data-theme="dark"] .billing-page .bill-preview-card [class*="text-neutral-"],
+  html[data-theme="dark"] .billing-page .bill-preview-card [class*="text-[#9b7957]"] {
+    color:#52645d!important;
+  }
+  html[data-theme="dark"] .billing-page .bill-preview-card [class*="text-[#a0443e]"] { color:#a12f2a!important; }
+  html[data-theme="dark"] .billing-page .bill-preview-card [class*="text-[#477453]"] { color:#24633c!important; }
+  html[data-theme="dark"] .billing-page .bill-preview-card [class*="text-[#a36c32]"] { color:#865018!important; }
+  html[data-theme="dark"] .billing-page .bill-preview-card [class*="border"] { border-color:#d4dfda!important; }
+  html[data-theme="dark"] .billing-page .bill-preview-card button {
+    background:linear-gradient(105deg,#176b5b,#218c75)!important;
+    color:#fff!important;border-color:#176b5b!important;
+  }
+  html[data-theme="dark"] .billing-page .receipt-print {
+    background:#fff!important;color:#17211e!important;border:1px solid #d7dfdb!important;
+    box-shadow:0 14px 36px rgba(0,0,0,.28)!important;
+  }
+  html[data-theme="dark"] .billing-page .receipt-print :is(p,span,b,strong,small,div) {
+    color:#17211e!important;
+  }
+  html[data-theme="dark"] .billing-page .receipt-print [class*="text-neutral-"] {
+    color:#52615b!important;
+  }
+  html[data-theme="dark"] .billing-page .receipt-print [class*="border"] {
+    border-color:#d8dfdc!important;
+  }
+  html[data-theme="dark"] .billing-page .receipt-print button {
+    background:#176b5b!important;color:#fff!important;border-color:#176b5b!important;
+  }
+}
