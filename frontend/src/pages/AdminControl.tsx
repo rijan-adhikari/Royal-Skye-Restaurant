@@ -244,19 +244,20 @@ export default function AdminControl({ visibleTabs, embedded = false, managerVie
     } finally { setBusy(false); }
   };
 
-  const downloadBackup = async () => {
+  const downloadBackup = async (format: "dump" | "sql") => {
     setBusy(true); setError(""); setMessage("");
     try {
-      const response = await api.get("/api/admin/backup", { responseType: "blob" });
+      const endpoint = format === "sql" ? "/api/admin/backup/sql" : "/api/admin/backup";
+      const response = await api.get(endpoint, { responseType: "blob" });
       const blobUrl = window.URL.createObjectURL(new Blob([response.data]));
       const anchor = document.createElement("a");
       anchor.href = blobUrl;
-      anchor.download = `royal-skye-backup-${new Date().toISOString().slice(0, 10)}.dump`;
+      anchor.download = `royal-skye-backup-${new Date().toISOString().slice(0, 10)}.${format}`;
       document.body.appendChild(anchor); anchor.click(); anchor.remove();
       window.URL.revokeObjectURL(blobUrl);
-      setMessage("Database backup downloaded. Keep it somewhere secure.");
+      setMessage(`Database ${format.toUpperCase()} backup downloaded. Keep it somewhere secure.`);
     } catch {
-      setError("Database backup failed. Check the backend logs and database connection.");
+      setError(`Database ${format.toUpperCase()} export failed. Check the backend logs and database connection.`);
     } finally { setBusy(false); }
   };
 
@@ -492,7 +493,7 @@ export default function AdminControl({ visibleTabs, embedded = false, managerVie
     </section>}
 
     {tab === "backup" && <div className="grid gap-4 lg:grid-cols-2">
-      <section className={panel}><h2 className="font-semibold text-lg">Create / download full backup</h2><p className="mt-2 text-sm text-neutral-500">Download a complete PostgreSQL database backup. It includes sales and bills, expenses, inventory, customers, staff and payroll, cash drawer records, settings and other restaurant data. Keep your own secure copy; server-local temporary files are not guaranteed to persist across deployments.</p><button className={primary + " mt-4"} disabled={busy} onClick={downloadBackup}>Create & download backup</button></section>
+      <section className={panel}><h2 className="font-semibold text-lg">Create / download full backup</h2><p className="mt-2 text-sm text-neutral-500">Download a complete PostgreSQL database backup. It includes sales and bills, expenses, inventory, customers, staff and payroll, cash drawer records, settings and other restaurant data. Keep your own secure copy; server-local temporary files are not guaranteed to persist across deployments.</p><div className="mt-4 flex flex-wrap gap-2"><button className={primary} disabled={busy} onClick={() => downloadBackup("dump")}>{busy ? "Preparing…" : "Download .dump"}</button><button className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-sm font-semibold text-neutral-800 disabled:opacity-50" disabled={busy} onClick={() => downloadBackup("sql")}>{busy ? "Preparing…" : "Download .SQL"}</button></div><p className="mt-2 text-xs text-neutral-500">.dump is the compact PostgreSQL restore format; .SQL is a plain-text export you can open and inspect.</p></section>
       <section className={panel}><h2 className="font-semibold text-lg">Restore from backup</h2><p className="mt-2 text-sm text-red-700">Restore replaces the current database. Inspect the backup first; the server validates the archive and core tables, then creates a safety backup. Restore is blocked while orders or cash drawer shifts are open.</p><form onSubmit={restoreBackup} className="mt-4 space-y-3">
         <label className="block text-xs">Upload backup file (.dump)<input required type="file" accept=".dump,application/octet-stream" className={field + " mt-1"} onChange={e => { setBackupFile(e.target.files?.[0] || null); setRestorePreview(null); setRestoreConfirmation(""); }} /></label>
         <button type="button" className={primary} disabled={busy || !backupFile} onClick={inspectRestoreBackup}>{busy ? "Inspecting…" : "Inspect backup"}</button>
