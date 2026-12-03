@@ -54,7 +54,7 @@ const dashboardSettingsIndex = [
   { title: "Audit trail", detail: "Review privileged actions, security events and account changes", keywords: "audit history logs security activity admin events", href: "/audit" },
 ] as const;
 
-const formatNepalDateTime = (value?: string | null) => {\n  if (!value) return "—";\n  // API timestamps without an offset are UTC (the database session is pinned to UTC).\n  const timestamp = value.endsWith("Z") || /[+-]\\d{2}:?\\d{2}$/.test(value) ? value : value + "Z";\n  const parsed = new Date(timestamp);\n  if (Number.isNaN(parsed.getTime())) return "—";\n  return new Intl.DateTimeFormat("en-GB", {\n    timeZone: "Asia/Kathmandu",\n    day: "2-digit", month: "short", year: "numeric",\n    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true,\n  }).format(parsed) + " NPT";\n};\n\nconst emptySummary: Summary = {
+const formatNepalDateTime = (value?: string | null) => {\n  if (!value) return "—";\n  // API timestamps without an offset are UTC (the database session is pinned to UTC).\n  const timestamp = value.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(value) ? value : value + "Z";\n  const parsed = new Date(timestamp);\n  if (Number.isNaN(parsed.getTime())) return "—";\n  return new Intl.DateTimeFormat("en-GB", {\n    timeZone: "Asia/Kathmandu",\n    day: "2-digit", month: "short", year: "numeric",\n    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true,\n  }).format(parsed) + " NPT";\n};\n\nconst emptySummary: Summary = {
   daily_sales: "0", monthly_sales: "0", yearly_sales: "0",
   daily_billed_sales: "0", monthly_billed_sales: "0", yearly_billed_sales: "0",
   daily_expenses: "0", total_expenses: "0", monthly_expenses: "0", yearly_expenses: "0",
@@ -72,7 +72,7 @@ export default function Dashboard() {
   const [reportBsDate, setReportBsDate] = useState("Loading…");
   const [dashboardClock, setDashboardClock] = useState(() => new Date());
   useEffect(() => { const timer = window.setInterval(() => setDashboardClock(new Date()), 1000); return () => window.clearInterval(timer); }, []);
-  useEffect(() => { let active = true; setReportBsDate("Loading…"); fetch(`https://ndt.amitgaru.com.np/date/convert/ad-bs?ad_date=${reportDate}&format=${encodeURIComponent("%Y-%m-%d")}`).then((response) => { if (!response.ok) throw new Error("Date conversion unavailable"); return response.json(); }).then((payload) => { const value = String(payload?.data || "").trim(); if (active) setReportBsDate(/^\\d{4}-\\d{2}-\\d{2}$/.test(value) ? value : "Unavailable"); }).catch(() => { if (active) setReportBsDate("Unavailable"); }); return () => { active = false; }; }, [reportDate]);
+  useEffect(() => { let active = true; setReportBsDate("Loading…"); fetch(`https://ndt.amitgaru.com.np/date/convert/ad-bs?ad_date=${reportDate}&format=${encodeURIComponent("%Y-%m-%d")}`).then((response) => { if (!response.ok) throw new Error("Date conversion unavailable"); return response.json(); }).then((payload) => { const value = String(payload?.data || "").trim(); if (active) setReportBsDate(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "Unavailable"); }).catch(() => { if (active) setReportBsDate("Unavailable"); }); return () => { active = false; }; }, [reportDate]);
   const [summary, setSummary] = useState<Summary>(emptySummary);
   const [error, setError] = useState("");
   const [lowStockItems, setLowStockItems] = useState<any[]>([]);
