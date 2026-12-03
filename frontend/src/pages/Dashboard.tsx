@@ -70,6 +70,8 @@ export default function Dashboard() {
   const { theme, setTheme } = useTheme();
   const [reportDate, setReportDate] = useState(() => { const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()); const part = (type: string) => parts.find((item) => item.type === type)?.value || "00"; return `${part("year")}-${part("month")}-${part("day")}`; });
   const [reportBsDate, setReportBsDate] = useState("Loading…");
+  const [dashboardClock, setDashboardClock] = useState(() => new Date());
+  useEffect(() => { const timer = window.setInterval(() => setDashboardClock(new Date()), 1000); return () => window.clearInterval(timer); }, []);
   useEffect(() => { let active = true; setReportBsDate("Loading…"); fetch(`https://ndt.amitgaru.com.np/date/convert/ad-bs?ad_date=${reportDate}&format=${encodeURIComponent("%Y-%m-%d")}`).then((response) => { if (!response.ok) throw new Error("Date conversion unavailable"); return response.json(); }).then((payload) => { const value = String(payload?.data || "").trim(); if (active) setReportBsDate(/^\\d{4}-\\d{2}-\\d{2}$/.test(value) ? value : "Unavailable"); }).catch(() => { if (active) setReportBsDate("Unavailable"); }); return () => { active = false; }; }, [reportDate]);
   const [summary, setSummary] = useState<Summary>(emptySummary);
   const [error, setError] = useState("");
@@ -308,6 +310,11 @@ body:has(.dashboard-page[data-theme="dark"]) .fixed.z-50 button { color:#e5eeeb;
           <span className={theme === "dark" ? "text-[#80655f]" : "text-[#b18c78]"}>•</span><span>{new Date(reportDate + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</span>
           <span className="text-[#6e5b50]">•</span><span className="capitalize">{role}</span>
         </div>
+      </section>
+
+      <section className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-5 py-4 shadow-sm ${theme === "dark" ? "border-[#28534a] bg-gradient-to-r from-[#07110f] via-[#10221e] to-[#111b20] text-[#ecfff8]" : "border-[#d8e6dc] bg-gradient-to-r from-[#f3faf5] via-white to-[#edf7f2] text-[#243b32]"}`}>
+        <div><p className="text-[10px] font-extrabold uppercase tracking-[.2em] text-[#45b99b]">ROYAL SKYE · NEPAL STANDARD TIME</p><p className="mt-1 font-mono text-3xl font-black tabular-nums tracking-tight sm:text-4xl">{new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kathmandu", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true }).format(dashboardClock)}</p><p className={`mt-1 text-xs ${theme === "dark" ? "text-[#b1c9bf]" : "text-[#667b70]"}`}>{new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kathmandu", weekday: "long", day: "2-digit", month: "long", year: "numeric" }).format(dashboardClock)} · UTC+05:45</p></div>
+        <div className="rounded-xl border border-[#45b99b]/25 bg-[#45b99b]/10 px-4 py-3"><p className="text-[9px] font-bold uppercase tracking-widest text-[#45b99b]">Live clock</p><p className="mt-1 text-sm font-extrabold">Asia / Kathmandu</p><p className={`mt-1 text-[10px] ${theme === "dark" ? "text-[#b1c9bf]" : "text-[#667b70]"}`}>Updates every second</p></div>
       </section>
 
       <section>
