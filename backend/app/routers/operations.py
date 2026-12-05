@@ -701,7 +701,8 @@ def profit_loss(start: date = Query(default_factory=lambda: date.today().replace
         {"start": start, "end": end}).mappings().one()
     expenses = db.execute(text("""SELECT COALESCE(SUM(amount),0) total,
         COALESCE(json_agg(json_build_object('category',category,'amount',amount,'department',department)),'[]'::json) breakdown
-        FROM expenses WHERE expense_date::date BETWEEN :start AND :end"""), {"start": start, "end": end}).mappings().one()
+        FROM expenses WHERE expense_date::date BETWEEN :start AND :end
+          AND COALESCE(department,'') <> 'Payroll'"""), {"start": start, "end": end}).mappings().one()
     payroll = db.execute(text("""SELECT COALESCE(SUM(gross_pay),0) FROM payroll_entries
         WHERE period_end BETWEEN :start AND :end"""), {"start": start, "end": end}).scalar_one()
     snapshot_cogs = db.execute(text("""SELECT COALESCE(SUM(s.total_cost),0)
