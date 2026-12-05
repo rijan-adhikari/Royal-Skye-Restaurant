@@ -9,7 +9,7 @@ from app.config import settings
 from app.database import Base, engine, SessionLocal
 from app import models
 from app.security import hash_password
-from app.routers import auth, floors, menu, orders, billing, customers, credit, dashboard, expenses, settings as settings_router, operations, admin_control, users
+from app.routers import auth, floors, menu, orders, billing, customers, credit, dashboard, expenses, settings as settings_router, operations, admin_control, users, sql_restore
 
 app = FastAPI(title="Royal Skye Birds POS API", version="0.1.0")
 
@@ -34,6 +34,7 @@ app.include_router(expenses.router)
 app.include_router(settings_router.router)
 app.include_router(operations.router)
 app.include_router(admin_control.router)
+app.include_router(sql_restore.router)
 
 
 @app.on_event("startup")
