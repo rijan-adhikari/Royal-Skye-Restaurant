@@ -129,6 +129,10 @@ export default function Billing() {
       setError("Select an open order and enter a valid discount between 0% and 100%.");
       return;
     }
+    if (!customerId || !customers.some((customer) => customer.id === customerId)) {
+      setError("Select an existing customer or add a new customer before previewing this bill.");
+      return;
+    }
     const subtotal = Number(selectedOrder.subtotal);
     const taxRate = Number(selectedOrder.tax_percent || 0);
     const serviceRate = Number(selectedOrder.service_charge_percent || 0);
@@ -221,6 +225,10 @@ export default function Billing() {
         setError("Select an open order and enter the amount received.");
         return;
       }
+      if (!customerId || !customers.some((customer) => customer.id === customerId)) {
+        setError("A customer is required. Select an existing customer or add a new customer before generating the bill.");
+        return;
+      }
       if (method === "credit" && !customerId) {
         setError("Select a customer for a credit sale.");
         return;
@@ -294,8 +302,9 @@ export default function Billing() {
               {showPaymentQr && (paymentQr ? <div className="mt-3 rounded-lg border border-[#eee7df] bg-white p-3 text-center"><img src={paymentQr} alt="Royal Skye payment QR code" className="mx-auto max-h-64 max-w-full object-contain" /><p className="mt-2 text-[10px] text-neutral-500">Customer can scan using a supported banking or wallet app. Confirm the credit in the bank or wallet account before continuing. A payment screenshot alone is not verification.</p></div> : <p className="mt-3 rounded-lg bg-white p-3 text-xs text-[#8a5941]">QR image not configured. Upload the restaurant QR in Admin Controls → Business Settings, then save the settings.</p>)}
             </div>
             )}
-            <details className="mt-4 border-t border-[#eee7df] pt-4" open={method === "credit" || (!!orderId && (Number(amount || 0) + Number(secondPaymentAmount || 0)) < Number(orders.find(o => o.id === orderId)?.grand_total || 0))}>
-              <summary className="cursor-pointer text-xs font-bold text-[#6c5544]">Customer account (needed for credit or partial payment)</summary>
+            <details className="mt-4 border-t border-[#eee7df] pt-4" open>
+              <summary className="cursor-pointer text-xs font-bold text-[#6c5544]">Required customer details *</summary>
+              <p className="mt-2 text-xs text-neutral-500">Every bill must be linked to a saved customer, even when paid in full.</p>
               <div className="mt-3"><label className="block text-xs font-bold text-neutral-600">Customer for credit / partial payment<input className="mt-1.5 w-full rounded-xl border px-3 py-3 text-sm" placeholder="Search customer by name or phone" value={customerSearch} onChange={e=>updateCustomerSearch(e.target.value)}/></label>
               {customerSearch&&<div className="mt-2 max-h-32 overflow-y-auto rounded-xl border">{matchingCustomers.map(customer=><button type="button" key={customer.id} onClick={()=>{setCustomerId(customer.id);setCustomerSearch(customer.name);setPreview(null);}} className={"block w-full border-b px-3 py-2 text-left text-xs "+(customer.id===customerId?"bg-[#f4eee5] font-bold":"hover:bg-[#faf7f3]")}>{customer.name}{customer.phone?" · "+customer.phone:""}</button>)}{matchingCustomers.length===0&&<p className="p-3 text-xs text-neutral-500">No customer found.</p>}</div>}
               {selectedCustomer&&<p className="mt-2 text-xs font-semibold text-[#55735a]">Selected: {selectedCustomer.name}</p>}
