@@ -46,6 +46,10 @@ export default function Operations() {
   const [reservation, setReservation] = useState({ customer_name: "", phone: "", party_size: "2", reserved_for: "", table_id: "", notes: "" });
   const [movement, setMovement] = useState({ item_id: "", movement_type: "waste", quantity: "", unit_cost: "0", expiry_date: "", notes: "" });
   const [payrollForm, setPayrollForm] = useState({ user_id: "", period_start: today().slice(0, 8) + "01", period_end: today(), gross_pay: "", deductions: "0", notes: "" });
+  const [payrollPayment, setPayrollPayment] = useState<any>(null);
+  const [payrollCashAmount, setPayrollCashAmount] = useState("0");
+  const [payrollQrAmount, setPayrollQrAmount] = useState("0");
+  const [payrollPaymentNotes, setPayrollPaymentNotes] = useState("");
 
   const load = async () => {
     const requests: [string, string][] = [
@@ -70,20 +74,27 @@ export default function Operations() {
     catch (e: any) { setError(t(apiErrorMessage(e, "Restaurant operations request failed"))); }
     finally { setBusy(false); }
   };
-  const cashoutPayroll = async (p: any) => {
-    const remaining = Number(p.remaining_balance ?? (Number(p.gross_pay) - Number(p.deductions)));
-    const amountText = window.prompt("Remaining salary: " + money(remaining) + "\nEnter amount to cash out (NPR):", String(remaining));
-    if (amountText === null) return;
-    const amount = Number(amountText);
-    if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) {
-      setError("Enter a valid amount within the remaining salary balance.");
+  const cashoutPayroll = (p: any) => {
+    setPayrollPayment(p);
+    setPayrollCashAmount("0");
+    setPayrollQrAmount("0");
+    setPayrollPaymentNotes("");
+    setError("");
+  };
+  const submitPayrollPayment = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!payrollPayment) return;
+    const cash = Number(payrollCashAmount || 0);
+    const qr = Number(payrollQrAmount || 0);
+    const remaining = Number(payrollPayment.remaining_balance);
+    if (!Number.isFinite(cash) || !Number.isFinite(qr) || cash < 0 || qr < 0 || cash + qr <= 0 || cash + qr > remaining) {
+      setError("Enter valid cash and QR amounts. Their total must be greater than zero and cannot exceed the remaining salary.");
       return;
     }
-    const notes = window.prompt("Cash-out notes (optional):", "");
-    if (notes === null) return;
-    await run(() => api.post("/api/operations/staff/payroll/" + p.id + "/cashout", {
-      amount, payment_date: today(), notes
-    }), "Salary cash-out recorded.");
+    await run(() => api.post("/api/operations/staff/payroll/" + payrollPayment.id + "/cashout", {
+      cash_amount: cash, qr_amount: qr, payment_date: today(), notes: payrollPaymentNotes
+    }), "Salary payment recorded.");
+    setPayrollPayment(null);
   };
   const deletePayroll = async (p: any) => {
     if (!window.confirm("Delete payroll record for " + p.full_name + " (" + money(Number(p.gross_pay)-Number(p.deductions)) + ")? This cannot be undone.")) return;
@@ -218,6 +229,19 @@ export default function Operations() {
 
     
     {tab === "controls" && <AdminControl embedded managerView={role !== "admin"} visibleTabs={["cash", "service", "loyalty"]} initialTab={location.pathname === "/service-orders" ? "service" : searchParams.get("control") || "cash"} hideNavigation={Boolean(directTab)} />}
+    {tab === "payroll" && payrollPayment && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <form onSubmit={submitPayrollPayment} className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl">
+        <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-widest text-brand">Salary payout</p><h2 className="mt-1 text-xl font-bold">{payrollPayment.full_name}</h2><p className="mt-1 text-sm text-neutral-500">Remaining salary: {money(payrollPayment.remaining_balance)}</p></div><button type="button" onClick={() => setPayrollPayment(null)} className="rounded-lg border px-3 py-1.5 text-sm">Close</button></div>
+        <p className="mt-4 text-sm text-neutral-600">Enter the amount paid from each account. You can use either source or split the payment between both.</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="block text-sm font-medium">Cash drawer amount (NPR)<input className={field + " mt-1"} type="number" min="0" step="0.01" value={payrollCashAmount} onChange={(e) => setPayrollCashAmount(e.target.value)} /></label>
+          <label className="block text-sm font-medium">Restaurant QR amount (NPR)<input className={field + " mt-1"} type="number" min="0" step="0.01" value={payrollQrAmount} onChange={(e) => setPayrollQrAmount(e.target.value)} /></label>
+        </div>
+        <label className="mt-3 block text-sm font-medium">Notes (optional)<input className={field + " mt-1"} value={payrollPaymentNotes} onChange={(e) => setPayrollPaymentNotes(e.target.value)} placeholder="Salary payment details" /></label>
+        <div className="mt-4 rounded-xl bg-neutral-50 p-3 text-sm"><div className="flex justify-between"><span>Cash + QR total</span><strong>{money(Number(payrollCashAmount || 0) + Number(payrollQrAmount || 0))}</strong></div><div className="mt-1 flex justify-between text-neutral-500"><span>Balance after this payment</span><strong>{money(Number(payrollPayment.remaining_balance) - Number(payrollCashAmount || 0) - Number(payrollQrAmount || 0))}</strong></div></div>
+        <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setPayrollPayment(null)} className="rounded-lg border px-4 py-2 text-sm">Cancel</button><button className={button} disabled={busy}>{t("Record salary payment")}</button></div>
+      </form>
+    </div>}
     {tab === "payroll" && <div className="grid gap-4 lg:grid-cols-2">
       <section className={panel}>{heading("Payroll register", "Record salary periods, partial cash-outs and remaining balances.")}<form className="grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); run(() => api.post("/api/operations/staff/payroll", { ...payrollForm, gross_pay: Number(payrollForm.gross_pay), deductions: Number(payrollForm.deductions) }), "Payroll entry created."); }}>
         <label className="block text-xs">{t("Staff member")}<select className={field} required value={payrollForm.user_id} onChange={(e) => setPayrollForm({ ...payrollForm, user_id: e.target.value })}><option value="">{t("Select staff")}</option>{data.payrollStaff.map((member: any) => <option key={member.id} value={member.id}>{member.full_name} · {member.role}</option>)}</select></label>
@@ -228,7 +252,7 @@ export default function Operations() {
         {input("Notes", payrollForm.notes, (v) => setPayrollForm({ ...payrollForm, notes: v }), "text", false)}
         <div className="sm:col-span-2"><button className={button} disabled={busy || data.payrollStaff.length === 0}>{t("Create payroll record")}</button></div>
       </form></section>
-      <section className={panel}>{heading("Payroll records", "Track paid amounts, partial cash-outs and outstanding salary.")}{data.payroll.map((p: any) => <div key={p.id} className="border-b py-3 text-sm"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-medium">{p.full_name}</p><p className="text-xs text-neutral-500">{p.period_start} {t("to")} {p.period_end} · {t("Gross")} {money(p.gross_pay)} · {t("Deductions")} {money(p.deductions)}</p><p className="font-semibold">{money(Number(p.gross_pay)-Number(p.deductions))} {t("net")} · Paid {money(p.total_paid)} · Remaining {money(p.remaining_balance)} {Number(p.remaining_balance)<=0 ? "· Fully paid" : "· Balance due"}</p></div><div className="flex gap-2">{Number(p.remaining_balance)>0 && <button disabled={busy} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white" onClick={() => cashoutPayroll(p)}>{t("Cash out")}</button>}<button disabled={busy || (p.payments || []).length>0} title={(p.payments || []).length>0 ? "Cannot delete a payroll record with payment history" : "Delete payroll record"} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-40" onClick={() => deletePayroll(p)}>{t("Delete")}</button></div></div>{(p.payments || []).length>0 && <div className="mt-2 rounded-lg bg-neutral-50 p-2"><p className="mb-1 text-xs font-semibold text-neutral-600">Cash-out history</p>{p.payments.map((payment: any) => <p key={payment.id} className="text-xs text-neutral-600">{payment.payment_date} · {money(payment.amount)}{payment.notes ? " · "+payment.notes : ""}</p>)}</div>}</div>)}{data.payroll.length === 0 && <p className="py-6 text-center text-sm text-neutral-400">No payroll records yet.</p>}</section>
+      <section className={panel}>{heading("Payroll records", "Track paid amounts, partial cash-outs and outstanding salary.")}{data.payroll.map((p: any) => <div key={p.id} className="border-b py-3 text-sm"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-medium">{p.full_name}</p><p className="text-xs text-neutral-500">{p.period_start} {t("to")} {p.period_end} · {t("Gross")} {money(p.gross_pay)} · {t("Deductions")} {money(p.deductions)}</p><p className="font-semibold">{money(Number(p.gross_pay)-Number(p.deductions))} {t("net")} · Paid {money(p.total_paid)} · Remaining {money(p.remaining_balance)} {Number(p.remaining_balance)<=0 ? "· Fully paid" : "· Balance due"}</p></div><div className="flex gap-2">{Number(p.remaining_balance)>0 && <button disabled={busy} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white" onClick={() => cashoutPayroll(p)}>{t("Record payment")}</button>}<button disabled={busy || (p.payments || []).length>0} title={(p.payments || []).length>0 ? "Cannot delete a payroll record with payment history" : "Delete payroll record"} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-40" onClick={() => deletePayroll(p)}>{t("Delete")}</button></div></div>{(p.payments || []).length>0 && <div className="mt-2 rounded-lg bg-neutral-50 p-2"><p className="mb-1 text-xs font-semibold text-neutral-600">Payment history</p>{p.payments.map((payment: any) => <p key={payment.id} className="text-xs text-neutral-600">{payment.payment_date} · {money(payment.amount)} · {payment.payment_method === "legacy_unclassified" ? "Previous payment · source not recorded" : payment.payment_method === "split" ? "Cash " + money(payment.cash_amount) + " · QR " + money(payment.qr_amount) : payment.payment_method === "qr" ? "Restaurant QR" : "Cash drawer"}{payment.notes ? " · "+payment.notes : ""}</p>)}</div>}</div>)}{data.payroll.length === 0 && <p className="py-6 text-center text-sm text-neutral-400">No payroll records yet.</p>}</section>
     </div>}
 
     {role === "admin" && tab === "staff" && <section className={panel}>{heading("Staff attendance", "Clock staff in and out.")}<div className="flex flex-wrap gap-2"><select id="staff-clock" className={field + " max-w-sm"}><option value="">{t("Select staff")}</option>{data.staff.map((member: any) => <option key={member.id} value={member.id}>{member.full_name}</option>)}</select><button className={button} onClick={() => { const id = (document.getElementById("staff-clock") as HTMLSelectElement).value; if (id) run(() => api.post("/api/operations/staff/clock-in", { user_id: id }), "Clocked in."); }}>{t("Clock in")}</button></div>{data.attendance.map((a: any) => <div key={a.id} className="flex justify-between border-b py-3 text-sm"><span>{a.full_name} · {new Date(a.clock_in).toLocaleString()}</span>{!a.clock_out && <button className="text-brand" onClick={() => run(() => api.post("/api/operations/staff/" + a.id + "/clock-out"), "Clocked out.")}>{t("Clock out")}</button>}</div>)}</section>}
