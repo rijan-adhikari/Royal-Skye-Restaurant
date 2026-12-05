@@ -944,6 +944,17 @@ def cashout_payroll(payroll_id: str, payload: PayrollCashout, db: Session = Depe
                 "notes": f"Salary payment to {payroll['full_name']} · payroll payment #{payment['id']}",
                 "user": user.id
             })
+        # Mirror the cash payout in Expenses History; the payout ledger remains the
+        # sole cash-drawer movement, so this expense row must not create a second outflow.
+        db.execute(text("""INSERT INTO expenses(
+            id,category,description,amount,expense_date,created_by,department,payment_status,
+            payment_method,receipt_reference,notes,created_at)
+            VALUES(:id,'Payroll',:description,:amount,:date,:user,'Payroll','paid','cash',:reference,:notes,NOW())"""), {
+            "id": str(uuid.uuid4()), "description": f"Salary payment to {payroll['full_name']}",
+            "amount": cash_amount, "date": payload.payment_date, "user": user.id,
+            "reference": f"Payroll {payroll_id} · payment #{payment['id']} · cash",
+            "notes": payload.notes or "Payroll paid from cash drawer"
+        })
         _refresh_cash_shift_totals(db, shift["id"])
 
     if qr_amount > 0:
