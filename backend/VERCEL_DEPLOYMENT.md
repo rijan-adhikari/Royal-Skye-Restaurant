@@ -8,3 +8,5 @@
 
 - The administrator-only plain SQL importer uses `RESTORE_DATABASE_URL` to target the empty Neon production branch and refuses non-empty targets.
 - Import the `.sql` backup from the administrator Backup & Restore screen; inspect it before confirming the restore.
+
+- Vercel rewrites preserve the original FastAPI route path in the internal `__vercel_path` parameter; the API middleware restores it before route matching.
