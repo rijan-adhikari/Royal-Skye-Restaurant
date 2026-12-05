@@ -32,6 +32,12 @@ def create_bill(payload: schemas.BillCreate, db: Session = Depends(get_db),
     if order.status != models.OrderStatus.open:
         raise HTTPException(status_code=409, detail="Only open orders can be billed")
 
+    if not payload.customer_id:
+        raise HTTPException(status_code=400, detail="A customer is required before a bill can be submitted")
+    customer = db.query(models.Customer).filter(models.Customer.id == payload.customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=400, detail="Select a valid saved customer before submitting the bill")
+
     if any(not p.amount.is_finite() or p.amount < 0 for p in payload.payments):
         raise HTTPException(status_code=400, detail="Payment amounts must be non-negative finite values")
 
