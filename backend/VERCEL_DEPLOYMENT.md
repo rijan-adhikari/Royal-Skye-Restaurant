@@ -9,3 +9,5 @@
 - Import the `.sql` backup from the administrator Backup & Restore screen; inspect it before confirming the restore.
 
 - Vercel rewrites preserve the original FastAPI route path in the internal `__vercel_path` parameter; the API middleware restores it before route matching.
+
+- Preview API traffic uses an isolated Neon clone of the restore-test branch so testing cannot mutate the original snapshot. Production API traffic uses the separate production branch.
