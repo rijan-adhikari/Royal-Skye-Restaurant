@@ -136,7 +136,7 @@ export default function DatabaseRestore() {
         <h2 className="font-bold text-[var(--rs-ink)]">Imported row counts</h2>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
           {Object.entries(result.row_counts).map(([name, count]) => <div key={name} className="rounded-xl border border-[var(--rs-line)] p-3">
-            <p className="text-xs capitalize text-[var(--rs-muted)]">{name.replaceAll("_", " ")}</p>
+            <p className="text-xs capitalize text-[var(--rs-muted)]">{name.replace(/_/g, " ")}</p>
             <p className="mt-1 text-lg font-extrabold tabular-nums text-[var(--rs-ink)]">{Number(count).toLocaleString()}</p>
           </div>)}
         </div>
