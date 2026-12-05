@@ -91,10 +91,12 @@ export default function Operations() {
       setError("Enter valid cash and QR amounts. Their total must be greater than zero and cannot exceed the remaining salary.");
       return;
     }
-    await run(() => api.post("/api/operations/staff/payroll/" + payrollPayment.id + "/cashout", {
-      cash_amount: cash, qr_amount: qr, payment_date: today(), notes: payrollPaymentNotes
-    }), "Salary payment recorded.");
-    setPayrollPayment(null);
+    await run(async () => {
+      await api.post("/api/operations/staff/payroll/" + payrollPayment.id + "/cashout", {
+        cash_amount: cash, qr_amount: qr, payment_date: today(), notes: payrollPaymentNotes
+      });
+      setPayrollPayment(null);
+    }, "Salary payment recorded.");
   };
   const deletePayroll = async (p: any) => {
     if (!window.confirm("Delete payroll record for " + p.full_name + " (" + money(Number(p.gross_pay)-Number(p.deductions)) + ")? This cannot be undone.")) return;
