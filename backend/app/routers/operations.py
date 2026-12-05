@@ -153,7 +153,10 @@ class PayrollCreate(BaseModel):
 
 
 class PayrollCashout(BaseModel):
-    amount: Decimal = Field(gt=0)
+    # amount remains for older clients; new clients submit the source split.
+    amount: Decimal | None = Field(default=None, gt=0)
+    cash_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    qr_amount: Decimal = Field(default=Decimal("0"), ge=0)
     payment_date: date = Field(default_factory=date.today)
     notes: str | None = None
 
@@ -792,11 +795,18 @@ def _ensure_payroll_payments_table(db: Session):
         id BIGSERIAL PRIMARY KEY,
         payroll_id UUID NOT NULL REFERENCES payroll_entries(id) ON DELETE CASCADE,
         amount NUMERIC(12,2) NOT NULL CHECK (amount > 0),
+        cash_amount NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (cash_amount >= 0),
+        qr_amount NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (qr_amount >= 0),
+        payment_method VARCHAR(24) NOT NULL DEFAULT 'legacy_unclassified',
         payment_date DATE NOT NULL DEFAULT CURRENT_DATE,
         notes TEXT,
         created_by UUID NOT NULL REFERENCES users(id),
         created_at TIMESTAMP NOT NULL DEFAULT NOW()
     )"""))
+    # Existing salary payment history is retained and explicitly left unclassified.
+    db.execute(text("ALTER TABLE payroll_payments ADD COLUMN IF NOT EXISTS cash_amount NUMERIC(12,2) NOT NULL DEFAULT 0"))
+    db.execute(text("ALTER TABLE payroll_payments ADD COLUMN IF NOT EXISTS qr_amount NUMERIC(12,2) NOT NULL DEFAULT 0"))
+    db.execute(text("ALTER TABLE payroll_payments ADD COLUMN IF NOT EXISTS payment_method VARCHAR(24) NOT NULL DEFAULT 'legacy_unclassified'"))
     db.commit()
 
 
@@ -820,7 +830,8 @@ def list_payroll(db: Session = Depends(get_db), user=Depends(require_roles(*MANA
         FROM payroll_entries p JOIN users u ON u.id=p.user_id
         LEFT JOIN LATERAL (
             SELECT SUM(amount) total_paid,
-                json_agg(json_build_object('id',id,'amount',amount,'payment_date',payment_date,'notes',notes,'created_at',created_at)
+                json_agg(json_build_object('id',id,'amount',amount,'cash_amount',cash_amount,'qr_amount',qr_amount,
+                    'payment_method',payment_method,'payment_date',payment_date,'notes',notes,'created_at',created_at)
                     ORDER BY payment_date DESC, id DESC) payments
             FROM payroll_payments WHERE payroll_id=p.id
         ) pay ON TRUE
@@ -850,24 +861,111 @@ def create_payroll(payload: PayrollCreate, db: Session = Depends(get_db), user=D
 def cashout_payroll(payroll_id: str, payload: PayrollCashout, db: Session = Depends(get_db),
                     user=Depends(require_roles(*MANAGERS))):
     _ensure_payroll_payments_table(db)
-    payroll = db.execute(text("SELECT * FROM payroll_entries WHERE id=:id FOR UPDATE"), {"id": payroll_id}).mappings().first()
+    payroll = db.execute(text("""SELECT p.*,u.full_name FROM payroll_entries p
+        JOIN users u ON u.id=p.user_id WHERE p.id=:id FOR UPDATE OF p"""),
+        {"id": payroll_id}).mappings().first()
     if not payroll:
         raise HTTPException(404, "Payroll entry not found")
+
+    cash_amount = payload.cash_amount
+    qr_amount = payload.qr_amount
+    # Backward compatibility: old clients sent only amount; classify that as cash.
+    if cash_amount == 0 and qr_amount == 0 and payload.amount is not None:
+        cash_amount = payload.amount
+    if not cash_amount.is_finite() or not qr_amount.is_finite() or cash_amount < 0 or qr_amount < 0:
+        raise HTTPException(422, "Payment amounts must be finite and non-negative")
+    total_amount = cash_amount + qr_amount
+    if total_amount <= 0:
+        raise HTTPException(422, "Enter a cash amount, a QR amount, or both")
+
     net_pay = Decimal(str(payroll["gross_pay"])) - Decimal(str(payroll["deductions"]))
-    paid = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM payroll_payments WHERE payroll_id=:id"), {"id": payroll_id}).scalar_one()))
+    paid = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM payroll_payments WHERE payroll_id=:id"),
+        {"id": payroll_id}).scalar_one()))
     if payroll["paid_at"] is not None and paid == 0:
         paid = net_pay
     remaining = max(net_pay-paid, Decimal("0"))
-    if payload.amount > remaining:
-        raise HTTPException(422, f"Cash-out exceeds remaining salary balance of {remaining}")
-    db.execute(text("""INSERT INTO payroll_payments(payroll_id,amount,payment_date,notes,created_by)
-        VALUES(:payroll,:amount,:date,:notes,:user)"""),
-        {"payroll": payroll_id, "amount": payload.amount, "date": payload.payment_date, "notes": payload.notes, "user": user.id})
-    new_total = paid + payload.amount
+    if total_amount > remaining:
+        raise HTTPException(422, f"Payment exceeds remaining salary balance of NPR {remaining}")
+
+    shift = None
+    if cash_amount > 0:
+        shift = db.execute(text("""SELECT id,opening_float FROM cash_drawer_shifts
+            WHERE status='open' ORDER BY opened_at DESC LIMIT 1 FOR UPDATE""")).mappings().first()
+        if not shift:
+            raise HTTPException(409, "Open a cash drawer session before paying salary from cash.")
+        totals = db.execute(text("""SELECT entry_type,COALESCE(SUM(amount),0) amount
+            FROM cash_drawer_entries e WHERE e.shift_id=:shift
+            AND NOT ((e.entry_type='sale' AND EXISTS (
+                SELECT 1 FROM bills b WHERE b.bill_number=e.reference
+                AND EXISTS (SELECT 1 FROM payments p WHERE p.bill_id=b.id AND p.method='qr' AND p.amount=e.amount)
+                AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.bill_id=b.id AND p.method='cash' AND p.amount=e.amount)))
+            OR (e.entry_type='refund' AND EXISTS (
+                SELECT 1 FROM bills b WHERE b.bill_number=e.reference
+                AND EXISTS (SELECT 1 FROM bill_refunds r WHERE r.bill_id=b.id AND r.method='qr' AND r.amount=e.amount)
+                AND NOT EXISTS (SELECT 1 FROM bill_refunds r WHERE r.bill_id=b.id AND r.method='cash' AND r.amount=e.amount))))
+            GROUP BY entry_type"""), {"shift": shift["id"]}).mappings().all()
+        values = {row["entry_type"]: Decimal(str(row["amount"])) for row in totals}
+        available_cash = (Decimal(str(shift["opening_float"])) + values.get("sale", Decimal(0))
+            + values.get("cash_in", Decimal(0)) - values.get("refund", Decimal(0))
+            - values.get("cash_out", Decimal(0)) - values.get("payout", Decimal(0)))
+        if cash_amount > available_cash:
+            raise HTTPException(422, f"Cash salary payment exceeds available drawer balance of NPR {available_cash}.")
+
+    if qr_amount > 0:
+        settings_row = db.execute(text("""SELECT opening_balance,opening_balance_at
+            FROM qr_account_settings WHERE id=1 FOR UPDATE""")).mappings().first()
+        opening = Decimal(str(settings_row["opening_balance"])) if settings_row else Decimal("0")
+        since = settings_row["opening_balance_at"] if settings_row else datetime.min
+        receipts = Decimal(str(db.execute(text("""SELECT COALESCE(SUM(amount),0) FROM payments
+            WHERE method='qr' AND created_at>=:since"""), {"since": since}).scalar_one()))
+        refunds = Decimal(str(db.execute(text("""SELECT COALESCE(SUM(amount),0) FROM bill_refunds
+            WHERE method='qr' AND created_at>=:since"""), {"since": since}).scalar_one()))
+        qr_expenses = Decimal(str(db.execute(text("""SELECT COALESCE(SUM(amount),0) FROM expenses
+            WHERE payment_method='qr' AND payment_status='paid' AND created_at>=:since"""),
+            {"since": since}).scalar_one()))
+        available_qr = opening + receipts - refunds - qr_expenses
+        if qr_amount > available_qr:
+            raise HTTPException(422, f"QR salary payment exceeds available restaurant QR balance of NPR {available_qr}.")
+
+    payment_method = "split" if cash_amount > 0 and qr_amount > 0 else ("cash" if cash_amount > 0 else "qr")
+    payment = db.execute(text("""INSERT INTO payroll_payments(
+            payroll_id,amount,cash_amount,qr_amount,payment_method,payment_date,notes,created_by)
+        VALUES(:payroll,:amount,:cash,:qr,:method,:date,:notes,:user) RETURNING id"""), {
+            "payroll": payroll_id, "amount": total_amount, "cash": cash_amount, "qr": qr_amount,
+            "method": payment_method, "date": payload.payment_date, "notes": payload.notes, "user": user.id
+        }).mappings().first()
+
+    if cash_amount > 0 and shift:
+        db.execute(text("""INSERT INTO cash_drawer_entries(shift_id,entry_type,amount,reference,notes,created_by)
+            VALUES(:shift,'payout',:amount,:reference,:notes,:user)"""), {
+                "shift": shift["id"], "amount": cash_amount,
+                "reference": f"Payroll {payroll_id}",
+                "notes": f"Salary payment to {payroll['full_name']} · payroll payment #{payment['id']}",
+                "user": user.id
+            })
+        _refresh_cash_shift_totals(db, shift["id"])
+
+    if qr_amount > 0:
+        db.execute(text("""INSERT INTO expenses(
+            id,category,description,amount,expense_date,created_by,department,payment_status,
+            payment_method,receipt_reference,notes,created_at)
+            VALUES(:id,'Payroll',:description,:amount,:date,:user,'Payroll','paid','qr',:reference,:notes,NOW())"""), {
+                "id": str(uuid.uuid4()), "description": f"Salary payment to {payroll['full_name']}",
+                "amount": qr_amount, "date": payload.payment_date, "user": user.id,
+                "reference": f"Payroll {payroll_id} · payment #{payment['id']}",
+                "notes": payload.notes or "Payroll paid from restaurant QR account"
+            })
+
+    new_total = paid + total_amount
     if new_total >= net_pay:
         db.execute(text("UPDATE payroll_entries SET paid_at=COALESCE(paid_at,NOW()) WHERE id=:id"), {"id": payroll_id})
+    db.execute(text("INSERT INTO audit_logs(id,user_id,action,details) VALUES(:id,:user,'payroll.payment_recorded',:details)"), {
+        "id": str(uuid.uuid4()), "user": user.id,
+        "details": f"Paid NPR {total_amount} salary to {payroll['full_name']} (cash NPR {cash_amount}, QR NPR {qr_amount})"
+    })
     db.commit()
-    return {"ok": True, "total_paid": str(new_total), "remaining_balance": str(max(net_pay-new_total, Decimal("0")))}
+    return {"ok": True, "total_paid": str(new_total), "remaining_balance": str(max(net_pay-new_total, Decimal("0"))),
+            "cash_paid": str(cash_amount), "qr_paid": str(qr_amount), "payment_method": payment_method}
 
 
 @router.delete("/staff/payroll/{payroll_id}")
@@ -886,21 +984,7 @@ def delete_payroll(payroll_id: str, db: Session = Depends(get_db), user=Depends(
 
 @router.post("/staff/payroll/{payroll_id}/pay")
 def mark_payroll_paid(payroll_id: str, db: Session = Depends(get_db), user=Depends(require_roles(*MANAGERS))):
-    _ensure_payroll_payments_table(db)
-    payroll = db.execute(text("SELECT * FROM payroll_entries WHERE id=:id FOR UPDATE"), {"id": payroll_id}).mappings().first()
-    if not payroll:
-        raise HTTPException(404, "Payroll entry not found")
-    net_pay = Decimal(str(payroll["gross_pay"])) - Decimal(str(payroll["deductions"]))
-    paid = Decimal(str(db.execute(text("SELECT COALESCE(SUM(amount),0) FROM payroll_payments WHERE payroll_id=:id"), {"id": payroll_id}).scalar_one()))
-    if payroll["paid_at"] is not None or paid >= net_pay:
-        raise HTTPException(409, "Payroll is already fully paid")
-    remaining = net_pay-paid
-    db.execute(text("""INSERT INTO payroll_payments(payroll_id,amount,payment_date,notes,created_by)
-        VALUES(:payroll,:amount,CURRENT_DATE,'Full remaining salary payment',:user)"""),
-        {"payroll": payroll_id, "amount": remaining, "user": user.id})
-    db.execute(text("UPDATE payroll_entries SET paid_at=NOW() WHERE id=:id"), {"id": payroll_id})
-    db.commit()
-    return {"ok": True, "total_paid": str(net_pay), "remaining_balance": "0"}
+    raise HTTPException(422, "Choose cash drawer, restaurant QR, or a split payment in the payroll cash-out action.")
 
 
 @router.post("/reservations")
