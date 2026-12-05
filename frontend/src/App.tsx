@@ -12,6 +12,7 @@ const Billing = lazy(() => import("./pages/Billing"));
 const Operations = lazy(() => import("./pages/Operations"));
 const Admin = lazy(() => import("./pages/Admin"));
 const AdminControls = lazy(() => import("./pages/AdminControls"));
+const DatabaseRestore = lazy(() => import("./pages/DatabaseRestore"));
 type NavItem = { to: string; label: string; icon: string; tab?: string; panel?: string };
 
 const iconPaths: Record<string, string> = {
@@ -240,6 +241,7 @@ export default function App() {
       {["/menu", "/customers"].map((path) => <Route key={path} path={path} element={<ProtectedRoute allowedRoles={["admin", "manager"]}><Shell><Admin /></Shell></ProtectedRoute>} />)}
       <Route path="/staff" element={<ProtectedRoute allowedRoles={["admin"]}><Shell><Admin /></Shell></ProtectedRoute>} />
       <Route path="/admin-controls" element={<ProtectedRoute allowedRoles={["admin", "manager"]}><Shell><AdminControls /></Shell></ProtectedRoute>} />
+      <Route path="/database-restore" element={<ProtectedRoute allowedRoles={["admin"]}><Shell><DatabaseRestore /></Shell></ProtectedRoute>} />
       {["/inventory", "/expenses", "/cash-drawer", "/service-orders", "/payroll", "/attendance"].map((path) => <Route key={path} path={path} element={<ProtectedRoute allowedRoles={path === "/payroll" ? ["admin"] : ["admin", "manager"]}><Shell><Operations /></Shell></ProtectedRoute>} />)}
       <Route path="/operations" element={<ProtectedRoute allowedRoles={["admin", "manager"]}><Shell><Operations /></Shell></ProtectedRoute>} />
       {["/sales", "/reports", "/backup", "/settings", "/suppliers", "/audit", "/loyalty", "/account"].map((path) => <Route key={path} path={path} element={<ProtectedRoute allowedRoles={path === "/backup" ? ["admin", "manager"] : ["admin"]}><Shell><AdminControls /></Shell></ProtectedRoute>} />)}
