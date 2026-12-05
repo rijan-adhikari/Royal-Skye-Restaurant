@@ -17,7 +17,6 @@ export default function DatabaseRestore() {
   const navigate = useNavigate();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -45,19 +44,18 @@ export default function DatabaseRestore() {
       setError("Inspect the selected SQL file before restoring.");
       return;
     }
-    if (confirmation !== "RESTORE ROYAL SKYE DATABASE") {
-      setError("Enter the exact confirmation phrase.");
-      return;
-    }
+    const approved = window.confirm(
+      "Import this SQL backup into the empty Neon production database? Existing database contents will not be dropped or overwritten."
+    );
+    if (!approved) return;
     setBusy(true); setError(""); setMessage(""); setResult(null);
     try {
       const body = new FormData();
       body.append("backup_file", file);
-      body.append("confirmation", confirmation);
       const response = await api.post("/api/admin/restore/sql", body, { timeout: 60000 });
       setResult(response.data);
       setMessage(response.data.message);
-      setFile(null); setPreview(null); setConfirmation("");
+      setFile(null); setPreview(null);
     } catch (e: any) {
       setError(apiErrorMessage(e, "The SQL restore failed."));
     } finally {
@@ -94,7 +92,7 @@ export default function DatabaseRestore() {
             type="file"
             accept=".sql,text/plain,application/sql"
             className="mt-2 block w-full rounded-xl border border-[var(--rs-line)] bg-[var(--rs-panel)] p-3 text-sm"
-            onChange={event => { setFile(event.target.files?.[0] || null); setPreview(null); setResult(null); setConfirmation(""); setError(""); setMessage(""); }}
+            onChange={event => { setFile(event.target.files?.[0] || null); setPreview(null); setResult(null); setError(""); setMessage(""); }}
           />
         </label>
         <p className="text-xs text-[var(--rs-muted)]">Maximum file size: 10 MB. Your current backup is within this limit.</p>
@@ -113,21 +111,21 @@ export default function DatabaseRestore() {
         )}
 
         <label className="block text-sm font-semibold text-[var(--rs-ink)]">
-          Type RESTORE ROYAL SKYE DATABASE to confirm
-          <input
-            value={confirmation}
-            onChange={event => setConfirmation(event.target.value)}
-            className="mt-2 block w-full rounded-xl border border-[var(--rs-line)] bg-[var(--rs-panel)] p-3 text-sm"
-            autoComplete="off"
-          />
+          Final step
+          <p className="mt-2 text-xs font-normal text-[var(--rs-muted)]">After inspection passes, select Import. Your browser will ask once more before the import starts.</p>
         </label>
         <button
           type="submit"
-          disabled={busy || !preview || !file || preview.filename !== file.name || preview.size_bytes !== file.size || confirmation !== "RESTORE ROYAL SKYE DATABASE"}
-          className="rounded-xl bg-red-700 px-5 py-3 text-sm font-bold text-white disabled:opacity-40"
+          disabled={busy || !preview || !file || preview.filename !== file.name || preview.size_bytes !== file.size}
+          className="rounded-xl bg-red-700 px-5 py-3 text-sm font-bold text-white enabled:cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
         >
           {busy ? "Importing into Neon…" : "Import into empty Neon production database"}
         </button>
+        {!preview || !file || preview.filename !== file.name || preview.size_bytes !== file.size ? (
+          <p className="text-xs text-[var(--rs-muted)]">Import is locked until you select a SQL file and click “Inspect SQL backup” successfully.</p>
+        ) : (
+          <p className="text-xs text-emerald-700">Inspection passed. Import is ready; the final browser confirmation will appear when you click it.</p>
+        )}
       </form>
 
       {error && <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">{error}</div>}
