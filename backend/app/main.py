@@ -40,13 +40,25 @@ app.include_router(sql_restore.router)
 
 @app.on_event("startup")
 def on_startup():
-    # Create core ORM tables, then apply versioned operational/admin migrations.
-    Base.metadata.create_all(bind=engine)
+    # Vercel can start multiple serverless instances at once. Serialize schema
+    # initialization so concurrent cold starts cannot race while creating
+    # PostgreSQL types or Alembic's version table.
     backend_dir = Path(__file__).resolve().parents[1]
     migration_config = Config(str(backend_dir / "alembic.ini"))
     migration_config.set_main_option("script_location", str(backend_dir / "alembic"))
     migration_config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
-    command.upgrade(migration_config, "head")
+    with engine.connect() as connection:
+        connection.exec_driver_sql("SELECT pg_advisory_lock(2026120501)")
+        try:
+            Base.metadata.create_all(bind=connection)
+            connection.commit()
+            migration_config.attributes["connection"] = connection
+            command.upgrade(migration_config, "head")
+        finally:
+            if connection.in_transaction():
+                connection.rollback()
+            connection.exec_driver_sql("SELECT pg_advisory_unlock(2026120501)")
+            connection.commit()
 
     # Keep all existing dining tables, including G8, and add the two staff tables.
     db = SessionLocal()
