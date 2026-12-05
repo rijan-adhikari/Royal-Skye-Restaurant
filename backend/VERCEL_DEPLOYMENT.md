@@ -5,3 +5,6 @@
 - `DATABASE_URL` is supplied by Vercel Environment Variables and must never be committed.
 - Preview deployments use the Neon restore-test branch; production deployments use the Neon production branch.
 - Keep Render running until the SQL restore and end-to-end POS acceptance checks pass.
+
+- The administrator-only plain SQL importer uses `RESTORE_DATABASE_URL` to target the empty Neon production branch and refuses non-empty targets.
+- Import the `.sql` backup from the administrator Backup & Restore screen; inspect it before confirming the restore.
