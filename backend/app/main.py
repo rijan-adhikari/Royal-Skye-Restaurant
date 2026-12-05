@@ -1,4 +1,6 @@
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode
+from starlette.requests import Request
 
 from alembic import command
 from alembic.config import Config
@@ -20,6 +22,26 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def restore_vercel_rewritten_path(request: Request, call_next):
+    # Vercel rewrites requests to the single FastAPI function. Restore the
+    # original URL path captured in __vercel_path before FastAPI route matching.
+    original_path = request.query_params.get("__vercel_path")
+    if original_path and original_path.startswith("/"):
+        scope = dict(request.scope)
+        scope["path"] = original_path
+        scope["raw_path"] = original_path.encode("utf-8")
+        query_items = [
+            (key, value)
+            for key, value in parse_qsl(scope.get("query_string", b"").decode("utf-8"), keep_blank_values=True)
+            if key != "__vercel_path"
+        ]
+        scope["query_string"] = urlencode(query_items, doseq=True).encode("utf-8")
+        request = Request(scope, request.receive)
+    return await call_next(request)
+
 
 app.include_router(auth.router)
 app.include_router(users.router)
