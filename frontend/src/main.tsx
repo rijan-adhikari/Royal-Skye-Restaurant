@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
+import { Analytics } from "@vercel/analytics/react";
 import App from "./App";
 import DemoApp from "./DemoApp";
 import { AuthProvider } from "./context/AuthContext";
@@ -10,7 +11,12 @@ import "./styles/index.css";
 
 const root = ReactDOM.createRoot(document.getElementById("root")!);
 if (import.meta.env.VITE_DEMO_MODE === "true") {
-  root.render(<React.StrictMode><DemoApp /></React.StrictMode>);
+  root.render(
+    <React.StrictMode>
+      <DemoApp />
+      <Analytics />
+    </React.StrictMode>
+  );
 } else {
   root.render(
     <React.StrictMode>
@@ -21,6 +27,7 @@ if (import.meta.env.VITE_DEMO_MODE === "true") {
           </LanguageProvider>
         </AuthProvider>
       </BrowserRouter>
+      <Analytics />
     </React.StrictMode>
   );
 }
