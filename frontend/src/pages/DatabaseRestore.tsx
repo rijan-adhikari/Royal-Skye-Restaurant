@@ -142,7 +142,7 @@ export default function DatabaseRestore() {
         </div>
         <p className="mt-4 text-sm text-[var(--rs-muted)]">The restore completed. Keep Render unchanged until the new production API and frontend pass the full acceptance checks.</p>
       </section>}
-      <button type="button" onClick={() => navigate("/backup")} className="text-sm font-semibold text-[var(--rs-gold)] underline">Return to Backup & Restore</button>
+      <button type="button" onClick={() => navigate("/admin-controls")} className="text-sm font-semibold text-[var(--rs-gold)] underline">Return to Admin Controls</button>
     </div>
   );
 }
