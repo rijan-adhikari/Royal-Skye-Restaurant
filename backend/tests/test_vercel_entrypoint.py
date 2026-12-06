@@ -1,6 +1,6 @@
 import unittest
 
-from api.index import app
+from app.main import app
 
 
 class VercelEntrypointTests(unittest.TestCase):
