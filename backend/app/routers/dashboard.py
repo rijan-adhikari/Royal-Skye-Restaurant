@@ -215,13 +215,10 @@ def dashboard_summary(report_date: date | None = None, db: Session = Depends(get
     daily_payroll = payroll_cost(daily_start, daily_end)
     monthly_payroll = payroll_cost(month_start, month_end)
     yearly_payroll = payroll_cost(year_start, year_end)
-    daily_expenses += daily_payroll
-    monthly_expenses += monthly_payroll
-    yearly_expenses += yearly_payroll
-
-    total_recorded_expenses = db.query(func.coalesce(func.sum(models.Expense.amount), 0)).scalar() or 0
-    total_payroll_expenses = db.execute(text("SELECT COALESCE(SUM(gross_pay),0) FROM payroll_entries")).scalar_one() or 0
-    total_expenses = Decimal(str(total_recorded_expenses)) + Decimal(str(total_payroll_expenses))
+    # Payroll cash-outs are already inserted into expenses by the payroll payment
+    # workflow. Adding payroll_entries.gross_pay here counts salary twice and also
+    # counts unpaid salary. Expense totals therefore use the expense ledger only.
+    total_expenses = db.query(func.coalesce(func.sum(models.Expense.amount), 0)).scalar() or 0
 
     outstanding = db.query(func.coalesce(func.sum(models.CustomerBalance.remaining_amount), 0)).filter(
         models.CustomerBalance.remaining_amount > 0
@@ -351,15 +348,13 @@ def dashboard_summary_pdf(report_date: date | None = None, db: Session = Depends
         sales = _net_collection_sales(db, sales_start, sales_end)
         expenses = db.query(func.coalesce(func.sum(models.Expense.amount),0)).filter(
             models.Expense.expense_date>=datetime.combine(start,time.min),models.Expense.expense_date<datetime.combine(end,time.min)).scalar() or 0
-        payroll = db.execute(text("SELECT COALESCE(SUM(gross_pay),0) FROM payroll_entries WHERE period_end>=:s AND period_end<:e"),
-            {"s":start,"e":end}).scalar_one() or 0
-        cogs = db.execute(text("""SELECT COALESCE(SUM(ri.quantity*oi.quantity*i.average_cost/NULLIF(r.yield_quantity,0)),0)
+         cogs = db.execute(text("""SELECT COALESCE(SUM(ri.quantity*oi.quantity*i.average_cost/NULLIF(r.yield_quantity,0)),0)
             FROM bills b JOIN orders o ON o.id=b.order_id JOIN order_items oi ON oi.order_id=o.id AND oi.is_cancelled=FALSE
             JOIN recipes r ON r.menu_item_id=oi.menu_item_id JOIN recipe_items ri ON ri.recipe_id=r.id
             JOIN inventory_items i ON i.id=ri.item_id WHERE b.business_date>=:s AND b.business_date<:e AND b.sale_status='active'"""),
             {"s":start,"e":end}).scalar_one() or 0
         count=db.query(func.count(models.Bill.id)).filter(models.Bill.business_date>=start,models.Bill.business_date<end,models.Bill.sale_status=="active").scalar() or 0
-        monthly_rows.append([start.strftime("%b"),sales,expenses+payroll,cogs,sales-expenses-payroll-cogs,count])
+        monthly_rows.append([start.strftime("%b"),sales,expenses,cogs,sales-expenses-cogs,count])
     bills=db.query(models.Bill).filter(models.Bill.business_date>=year_start,models.Bill.business_date<year_end,
         models.Bill.sale_status=="active").order_by(models.Bill.business_date,models.Bill.created_at).all()
     bill_rows=[]
@@ -395,7 +390,7 @@ def dashboard_summary_pdf(report_date: date | None = None, db: Session = Depends
     masthead.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),ink),("BOX",(0,0),(-1,-1),1,crimson),
         ("LINEBELOW",(0,0),(-1,0),2,crimson),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
     story=[masthead,Spacer(1,7*mm),Paragraph("Executive overview",styles["Section"])]
-    overview=[["PERIOD","NET SALES","EXPENSES + PAYROLL","EST. COGS","EST. PROFIT / LOSS"],
+    overview=[["PERIOD","NET SALES","RECORDED EXPENSES","EST. COGS","EST. PROFIT / LOSS"],
         ["Selected day",money(summary["daily_sales"]),money(summary["daily_expenses"]),money(summary["daily_estimated_cogs"]),money(summary["daily_profit"])],
         ["Selected month",money(summary["monthly_sales"]),money(summary["monthly_expenses"]),money(summary["monthly_estimated_cogs"]),money(summary["monthly_profit"])],
         [str(target.year),money(summary["yearly_sales"]),money(summary["yearly_expenses"]),money(summary["yearly_estimated_cogs"]),money(summary["yearly_profit"])]]
@@ -410,7 +405,7 @@ def dashboard_summary_pdf(report_date: date | None = None, db: Session = Depends
     et.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),crimson),("TEXTCOLOR",(0,0),(-1,0),colors.white),
         ("GRID",(0,0),(-1,-1),.35,grid),("FONTSIZE",(0,0),(-1,-1),8),("PADDING",(0,0),(-1,-1),6)]))
     story += [et,Paragraph("Monthly performance · full financial year",styles["Section"])]
-    mr=[["MONTH","NET SALES","EXPENSES + PAYROLL","EST. COGS","EST. PROFIT / LOSS","BILLS"]]
+    mr=[["MONTH","NET SALES","RECORDED EXPENSES","EST. COGS","EST. PROFIT / LOSS","BILLS"]]
     mr += [[r[0],money(r[1]),money(r[2]),money(r[3]),money(r[4]),str(r[5])] for r in monthly_rows]
     mt=Table(mr,colWidths=[25*mm,42*mm,48*mm,38*mm,48*mm,18*mm],repeatRows=1)
     mt.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),ink),("TEXTCOLOR",(0,0),(-1,0),colors.white),
@@ -455,7 +450,7 @@ def dashboard_summary_excel(report_date: date | None = None, db: Session = Depen
     overview.append(["Outstanding customer credit (NPR)",float(summary["outstanding"])]); overview.append(["Occupied tables on selected date",summary["occupied_tables"]])
     overview.append(["Methodology","Net sales exclude tax/service charge. Profit is estimated from recipe-linked COGS and recorded expenses + payroll."])
     monthly=wb.create_sheet("Monthly Performance")
-    monthly.append(["MONTH","NET SALES (NPR)","EXPENSES + PAYROLL (NPR)","EST. COGS (NPR)","EST. PROFIT / LOSS (NPR)","ACTIVE BILLS"])
+    monthly.append(["MONTH","NET SALES (NPR)","RECORDED EXPENSES (NPR)","EST. COGS (NPR)","EST. PROFIT / LOSS (NPR)","ACTIVE BILLS"])
     bill_list=db.query(models.Bill).filter(models.Bill.business_date>=year_start,models.Bill.business_date<year_end,models.Bill.sale_status=="active").order_by(models.Bill.business_date).all()
     for month in range(1,13):
         start=date(target.year,month,1); end=date(target.year+(month==12),1 if month==12 else month+1,1)
@@ -463,13 +458,12 @@ def dashboard_summary_excel(report_date: date | None = None, db: Session = Depen
             models.Bill.business_date>=start,models.Bill.business_date<end,models.Bill.sale_status=="active").scalar() or 0
         exp=db.query(func.coalesce(func.sum(models.Expense.amount),0)).filter(models.Expense.expense_date>=datetime.combine(start,time.min),
             models.Expense.expense_date<datetime.combine(end,time.min)).scalar() or 0
-        payroll=db.execute(text("SELECT COALESCE(SUM(gross_pay),0) FROM payroll_entries WHERE period_end>=:s AND period_end<:e"),{"s":start,"e":end}).scalar_one() or 0
-        cogs=db.execute(text("""SELECT COALESCE(SUM(ri.quantity*oi.quantity*i.average_cost/NULLIF(r.yield_quantity,0)),0)
+         cogs=db.execute(text("""SELECT COALESCE(SUM(ri.quantity*oi.quantity*i.average_cost/NULLIF(r.yield_quantity,0)),0)
             FROM bills b JOIN orders o ON o.id=b.order_id JOIN order_items oi ON oi.order_id=o.id AND oi.is_cancelled=FALSE
             JOIN recipes r ON r.menu_item_id=oi.menu_item_id JOIN recipe_items ri ON ri.recipe_id=r.id
             JOIN inventory_items i ON i.id=ri.item_id WHERE b.business_date>=:s AND b.business_date<:e AND b.sale_status='active'"""),
             {"s":start,"e":end}).scalar_one() or 0
-        monthly.append([start.strftime("%B"),float(sales),float(exp+payroll),float(cogs),float(sales-exp-payroll-cogs),sum(1 for b in bill_list if b.business_date.month==month)])
+        monthly.append([start.strftime("%B"),float(sales),float(exp),float(cogs),float(sales-exp-cogs),sum(1 for b in bill_list if b.business_date.month==month)])
     bills_ws=wb.create_sheet("Bills"); bills_ws.append(["BILL NUMBER","BUSINESS DATE","CUSTOMER","SUBTOTAL","DISCOUNT","TAX","SERVICE CHARGE","GRAND TOTAL","PAID","OUTSTANDING","STATUS"])
     for b in bill_list:
         customer=db.query(models.Customer).filter(models.Customer.id==b.customer_id).first() if b.customer_id else None
