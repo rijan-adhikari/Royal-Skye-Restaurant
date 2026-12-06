@@ -2,7 +2,8 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
@@ -99,4 +100,11 @@ def on_startup():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    """Readiness probe: confirm both the API function and PostgreSQL are reachable."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        return {"status": "ok", "database": "connected"}
+    except Exception as exc:
+        # Do not leak connection strings or database error details to unauthenticated clients.
+        raise HTTPException(status_code=503, detail="API is running, but the database is unavailable.") from exc
