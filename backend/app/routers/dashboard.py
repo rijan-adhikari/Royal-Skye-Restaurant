@@ -215,13 +215,10 @@ def dashboard_summary(report_date: date | None = None, db: Session = Depends(get
     daily_payroll = payroll_cost(daily_start, daily_end)
     monthly_payroll = payroll_cost(month_start, month_end)
     yearly_payroll = payroll_cost(year_start, year_end)
-    daily_expenses += daily_payroll
-    monthly_expenses += monthly_payroll
-    yearly_expenses += yearly_payroll
-
-    total_recorded_expenses = db.query(func.coalesce(func.sum(models.Expense.amount), 0)).scalar() or 0
-    total_payroll_expenses = db.execute(text("SELECT COALESCE(SUM(gross_pay),0) FROM payroll_entries")).scalar_one() or 0
-    total_expenses = Decimal(str(total_recorded_expenses)) + Decimal(str(total_payroll_expenses))
+    # Payroll cash-outs are already inserted into expenses by the payroll payment
+    # workflow. Adding payroll_entries.gross_pay here counts salary twice and also
+    # counts unpaid salary. Expense totals therefore use the expense ledger only.
+    total_expenses = db.query(func.coalesce(func.sum(models.Expense.amount), 0)).scalar() or 0
 
     outstanding = db.query(func.coalesce(func.sum(models.CustomerBalance.remaining_amount), 0)).filter(
         models.CustomerBalance.remaining_amount > 0
@@ -351,15 +348,13 @@ def dashboard_summary_pdf(report_date: date | None = None, db: Session = Depends
         sales = _net_collection_sales(db, sales_start, sales_end)
         expenses = db.query(func.coalesce(func.sum(models.Expense.amount),0)).filter(
             models.Expense.expense_date>=datetime.combine(start,time.min),models.Expense.expense_date<datetime.combine(end,time.min)).scalar() or 0
-        payroll = db.execute(text("SELECT COALESCE(SUM(gross_pay),0) FROM payroll_entries WHERE period_end>=:s AND period_end<:e"),
-            {"s":start,"e":end}).scalar_one() or 0
         cogs = db.execute(text("""SELECT COALESCE(SUM(ri.quantity*oi.quantity*i.average_cost/NULLIF(r.yield_quantity,0)),0)
             FROM bills b JOIN orders o ON o.id=b.order_id JOIN order_items oi ON oi.order_id=o.id AND oi.is_cancelled=FALSE
             JOIN recipes r ON r.menu_item_id=oi.menu_item_id JOIN recipe_items ri ON ri.recipe_id=r.id
             JOIN inventory_items i ON i.id=ri.item_id WHERE b.business_date>=:s AND b.business_date<:e AND b.sale_status='active'"""),
             {"s":start,"e":end}).scalar_one() or 0
         count=db.query(func.count(models.Bill.id)).filter(models.Bill.business_date>=start,models.Bill.business_date<end,models.Bill.sale_status=="active").scalar() or 0
-        monthly_rows.append([start.strftime("%b"),sales,expenses+payroll,cogs,sales-expenses-payroll-cogs,count])
+        monthly_rows.append([start.strftime("%b"),sales,expenses,cogs,sales-expenses-cogs,count])
     bills=db.query(models.Bill).filter(models.Bill.business_date>=year_start,models.Bill.business_date<year_end,
         models.Bill.sale_status=="active").order_by(models.Bill.business_date,models.Bill.created_at).all()
     bill_rows=[]
@@ -395,7 +390,7 @@ def dashboard_summary_pdf(report_date: date | None = None, db: Session = Depends
     masthead.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),ink),("BOX",(0,0),(-1,-1),1,crimson),
         ("LINEBELOW",(0,0),(-1,0),2,crimson),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
     story=[masthead,Spacer(1,7*mm),Paragraph("Executive overview",styles["Section"])]
-    overview=[["PERIOD","NET SALES","EXPENSES + PAYROLL","EST. COGS","EST. PROFIT / LOSS"],
+    overview=[["PERIOD","NET SALES","RECORDED EXPENSES","EST. COGS","EST. PROFIT / LOSS"],
         ["Selected day",money(summary["daily_sales"]),money(summary["daily_expenses"]),money(summary["daily_estimated_cogs"]),money(summary["daily_profit"])],
         ["Selected month",money(summary["monthly_sales"]),money(summary["monthly_expenses"]),money(summary["monthly_estimated_cogs"]),money(summary["monthly_profit"])],
         [str(target.year),money(summary["yearly_sales"]),money(summary["yearly_expenses"]),money(summary["yearly_estimated_cogs"]),money(summary["yearly_profit"])]]
@@ -410,7 +405,7 @@ def dashboard_summary_pdf(report_date: date | None = None, db: Session = Depends
     et.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),crimson),("TEXTCOLOR",(0,0),(-1,0),colors.white),
         ("GRID",(0,0),(-1,-1),.35,grid),("FONTSIZE",(0,0),(-1,-1),8),("PADDING",(0,0),(-1,-1),6)]))
     story += [et,Paragraph("Monthly performance · full financial year",styles["Section"])]
-    mr=[["MONTH","NET SALES","EXPENSES + PAYROLL","EST. COGS","EST. PROFIT / LOSS","BILLS"]]
+    mr=[["MONTH","NET SALES","RECORDED EXPENSES","EST. COGS","EST. PROFIT / LOSS","BILLS"]]
     mr += [[r[0],money(r[1]),money(r[2]),money(r[3]),money(r[4]),str(r[5])] for r in monthly_rows]
     mt=Table(mr,colWidths=[25*mm,42*mm,48*mm,38*mm,48*mm,18*mm],repeatRows=1)
     mt.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),ink),("TEXTCOLOR",(0,0),(-1,0),colors.white),
@@ -432,7 +427,7 @@ def dashboard_summary_pdf(report_date: date | None = None, db: Session = Depends
     rt.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),crimson),("TEXTCOLOR",(0,0),(-1,0),colors.white),
         ("GRID",(0,0),(-1,-1),.3,grid),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.white]),
         ("FONTSIZE",(0,0),(-1,-1),7),("ALIGN",(-1,1),(-1,-1),"RIGHT"),("PADDING",(0,0),(-1,-1),5)]))
-    story += [rt,Spacer(1,5),Paragraph("Methodology: net sales exclude tax and service-charge collections. Discounts are already reflected in bill totals and are not deducted twice. Estimated profit/loss uses recipe-linked COGS plus recorded operating expenses and payroll. Menu items without complete recipe/cost data may not be fully represented.",styles["Subtle"])]
+    story += [rt,Spacer(1,5),Paragraph("Methodology: net sales exclude tax and service-charge collections. Discounts are already reflected in bill totals and are not deducted twice. Estimated profit/loss uses recipe-linked COGS plus recorded expenses; payroll cash-outs are already included in the expense ledger. Menu items without complete recipe/cost data may not be fully represented.",styles["Subtle"])]
     doc.build(story,onFirstPage=footer,onLaterPages=footer); output.seek(0)
     return StreamingResponse(output,media_type="application/pdf",headers={"Content-Disposition":f"attachment; filename=royal-skye-management-report-{target.isoformat()}.pdf"})
 
@@ -448,14 +443,14 @@ def dashboard_summary_excel(report_date: date | None = None, db: Session = Depen
     summary=dashboard_summary(target,db,user)
     wb=Workbook(); overview=wb.active; overview.title="Executive Summary"
     overview.append(["ROYAL SKYE | RESTAURANT MANAGEMENT REPORT"]); overview.append([f"Selected date: {target.isoformat()} | Financial year: {target.year}"]); overview.append([])
-    overview.append(["PERIOD","NET SALES (NPR)","EXPENSES + PAYROLL (NPR)","EST. COGS (NPR)","EST. PROFIT / LOSS (NPR)"])
+    overview.append(["PERIOD","NET SALES (NPR)","RECORDED EXPENSES (NPR)","EST. COGS (NPR)","EST. PROFIT / LOSS (NPR)"])
     for label,prefix in [("Selected day","daily"),("Selected month","monthly"),(str(target.year),"yearly")]:
         overview.append([label,float(summary[prefix+"_sales"]),float(summary[prefix+"_expenses"]),float(summary[prefix+"_estimated_cogs"]),float(summary[prefix+"_profit"])])
     overview.append([]); overview.append(["OPERATING INDICATOR","VALUE"])
     overview.append(["Outstanding customer credit (NPR)",float(summary["outstanding"])]); overview.append(["Occupied tables on selected date",summary["occupied_tables"]])
-    overview.append(["Methodology","Net sales exclude tax/service charge. Profit is estimated from recipe-linked COGS and recorded expenses + payroll."])
+    overview.append(["Methodology","Net sales exclude tax/service charge. Profit is estimated from recipe-linked COGS and recorded expenses; payroll cash-outs are already included in the expense ledger."])
     monthly=wb.create_sheet("Monthly Performance")
-    monthly.append(["MONTH","NET SALES (NPR)","EXPENSES + PAYROLL (NPR)","EST. COGS (NPR)","EST. PROFIT / LOSS (NPR)","ACTIVE BILLS"])
+    monthly.append(["MONTH","NET SALES (NPR)","RECORDED EXPENSES (NPR)","EST. COGS (NPR)","EST. PROFIT / LOSS (NPR)","ACTIVE BILLS"])
     bill_list=db.query(models.Bill).filter(models.Bill.business_date>=year_start,models.Bill.business_date<year_end,models.Bill.sale_status=="active").order_by(models.Bill.business_date).all()
     for month in range(1,13):
         start=date(target.year,month,1); end=date(target.year+(month==12),1 if month==12 else month+1,1)
@@ -463,13 +458,12 @@ def dashboard_summary_excel(report_date: date | None = None, db: Session = Depen
             models.Bill.business_date>=start,models.Bill.business_date<end,models.Bill.sale_status=="active").scalar() or 0
         exp=db.query(func.coalesce(func.sum(models.Expense.amount),0)).filter(models.Expense.expense_date>=datetime.combine(start,time.min),
             models.Expense.expense_date<datetime.combine(end,time.min)).scalar() or 0
-        payroll=db.execute(text("SELECT COALESCE(SUM(gross_pay),0) FROM payroll_entries WHERE period_end>=:s AND period_end<:e"),{"s":start,"e":end}).scalar_one() or 0
         cogs=db.execute(text("""SELECT COALESCE(SUM(ri.quantity*oi.quantity*i.average_cost/NULLIF(r.yield_quantity,0)),0)
             FROM bills b JOIN orders o ON o.id=b.order_id JOIN order_items oi ON oi.order_id=o.id AND oi.is_cancelled=FALSE
             JOIN recipes r ON r.menu_item_id=oi.menu_item_id JOIN recipe_items ri ON ri.recipe_id=r.id
             JOIN inventory_items i ON i.id=ri.item_id WHERE b.business_date>=:s AND b.business_date<:e AND b.sale_status='active'"""),
             {"s":start,"e":end}).scalar_one() or 0
-        monthly.append([start.strftime("%B"),float(sales),float(exp+payroll),float(cogs),float(sales-exp-payroll-cogs),sum(1 for b in bill_list if b.business_date.month==month)])
+        monthly.append([start.strftime("%B"),float(sales),float(exp),float(cogs),float(sales-exp-cogs),sum(1 for b in bill_list if b.business_date.month==month)])
     bills_ws=wb.create_sheet("Bills"); bills_ws.append(["BILL NUMBER","BUSINESS DATE","CUSTOMER","SUBTOTAL","DISCOUNT","TAX","SERVICE CHARGE","GRAND TOTAL","PAID","OUTSTANDING","STATUS"])
     for b in bill_list:
         customer=db.query(models.Customer).filter(models.Customer.id==b.customer_id).first() if b.customer_id else None
@@ -559,7 +553,7 @@ def website_operations_guide(user=Depends(require_roles(models.RoleName.admin,mo
     ("7. Inventory and expenses",["Open Inventory from the sidebar to review quantities, units, reorder levels, stock costs and low-stock alerts. Record purchases, consumption, wastage, returns and stock adjustments accurately.","Use consistent units and check expiry dates. Do not mix kilograms with pieces or litres with millilitres.","Open Expenses from the sidebar and record operating expenses with an accurate description, amount and date. Supplier information is optional for simple expenses when the form allows it."]),
     ("8. Cash Drawer and Control Center",["Open Cash Drawer directly to review opening float, cash received, cash paid out and closing reconciliation. Count physical cash and compare with recorded cash transactions.","Only use the Cash Drawer actions assigned to your role. Restricted or destructive operations must be handled only by authorized users after checking the action and its impact.","Do not clear records, reset sales or restore a backup during normal service. Create a fresh backup before approved maintenance."]),
     ("9. Staff Accounts, attendance and payroll",["Staff Accounts and Staff Attendance are separate admin-only workspaces. Admins can create logins, assign roles, enable/disable access, change passwords and review attendance.","Give each employee a unique login and minimum required role. Hand temporary passwords over privately.","Record payroll periods and partial cash-outs accurately. Verify the remaining salary balance before paying."]),
-    ("10. Reports and financial definitions",["Premium PDF includes selected-day, selected-month and selected-year overview, monthly performance for the calendar year, active bill register and expense register.","Excel Workbook includes Executive Summary, Monthly Performance, Bills, Bill Items, Expenses and Payment Methods. Use worksheet filters to analyze the selected financial year.","Net sales exclude tax and service-charge collections. Discounts are already reflected in bill totals. Estimated profit/loss uses recipe-linked COGS plus recorded operating expenses and payroll. It is an estimate; menu items without complete recipes or cost data may not be fully represented."]),
+    ("10. Reports and financial definitions",["Premium PDF includes selected-day, selected-month and selected-year overview, monthly performance for the calendar year, active bill register and expense register.","Excel Workbook includes Executive Summary, Monthly Performance, Bills, Bill Items, Expenses and Payment Methods. Use worksheet filters to analyze the selected financial year.","Net sales exclude tax and service-charge collections. Discounts are already reflected in bill totals. Estimated profit/loss uses recipe-linked COGS plus recorded expenses; payroll cash-outs are already included in the expense ledger. It is an estimate; menu items without complete recipes or cost data may not be fully represented."]),
     ("11. Backup and restore",["Open Backup & Restore from the sidebar. Admins and authorized managers can create and download backups. A full database backup includes restaurant records such as sales, bills, expenses, inventory, customers, staff/payroll, cash drawer, settings and other database data.","Store dated backups securely with restricted access. Keep multiple copies and periodically verify that files can be read.","Restore replaces the live database state. Verify the file and restaurant/database before restoring. Create a fresh backup of the current live database first. Never restore during service or without explicit authorization."]),
     ("12. Settings search (admin only)",["On the Dashboard, administrators can use Search all settings to find a setting by its name or a related keyword. The sidebar also opens frequently used workspaces directly.","Search results open the relevant settings destination. Available entries include restaurant profile and contact details, PAN/VAT and currency, receipt footer and branding, payment QR, VAT/tax, service charge, loyalty points, staff accounts and roles, backup/restore, and the audit trail.","If a setting is not listed, use Settings from the administrator workspace. Search visibility does not grant additional permissions; the server still enforces administrator access."]),
     ("13. Mobile phones and responsive use",["The POS is designed to adapt to compact and large phone screens, including iPhone X-sized layouts, recent iPhones, foldable phone screens and common Samsung Galaxy devices.","On phones, use the navigation menu in the top bar. Swipe horizontally inside wide data tables when needed; the page itself should remain within the screen width.","For iPhone browsers, the interface respects display safe areas around the notch and home indicator. On Android, including Galaxy M51 with Banana OS, use an up-to-date Chrome or Samsung Internet browser and keep the browser zoom at its normal setting for the intended layout.","The layout is intended to cover common CSS widths from 360px through 440px and wider unfolded screens. Actual viewport size can vary with display zoom, browser chrome and orientation; verify the live device after major UI changes."]),
