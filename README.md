@@ -2,6 +2,23 @@
 
 Restaurant point-of-sale and operations platform built with React, TypeScript, FastAPI, SQLAlchemy, PostgreSQL, and Docker Compose.
 
+## Production deployment: Vercel + Neon
+
+The production architecture uses two Vercel projects and one Neon PostgreSQL database:
+
+- Frontend project: Vite app in `frontend/`.
+- Backend project: FastAPI app in `backend/`, with the explicit `app.main:app` entrypoint in `backend/pyproject.toml` and function settings in `backend/vercel.json`.
+- Database: the existing Neon production branch. Do not create a replacement database for routine deployments.
+
+Required production environment variables:
+
+- Frontend: `VITE_API_BASE_URL=https://royal-skye-api.vercel.app`.
+- Backend: `DATABASE_URL` (the Neon production connection string), `JWT_SECRET`, and `CORS_ORIGINS=https://royal-skye-pos.vercel.app`.
+
+The FastAPI application must not run schema creation, Alembic migrations, or data seeding during serverless startup. Those operations are not safe to run concurrently across function instances. Apply reviewed Alembic migrations as a separate release operation before promoting code. For a genuinely new database, run `python initialize_database.py` once after setting the database environment; it creates the initial schema, applies Alembic migrations, adds the default staff tables, and creates the initial administrator only when the user table is empty. The local Docker Compose configuration runs this explicit initialization command before Uvicorn starts. Production Vercel and Render services do not run migrations automatically; apply reviewed schema changes as a separate release operation. The current production Neon database is already at migration revision `20261205_09`, and its staff tables and users are already present.
+
+For Vercel, use a small SQLAlchemy connection pool per function instance and the Neon pooled connection endpoint where enabled. Keep the Render deployment available as a rollback target until Vercel login, API readiness, and critical POS workflows have been accepted.
+
 ## Local setup
 
 The default Compose configuration is isolated to this project and binds the browser and API to loopback only:
