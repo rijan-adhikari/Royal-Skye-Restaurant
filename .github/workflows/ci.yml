@@ -38,7 +38,7 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
-          python -m compileall -q app tests
+          python -m compileall -q app tests initialize_database.py bootstrap_production.py
           python -c "from app.main import app; assert any(route.path == '/api/health' for route in app.routes)"
           python -m unittest discover -s tests -v
 
