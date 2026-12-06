@@ -1,11 +1,45 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { api } from "../api/client";
 
 export default function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [apiReady, setApiReady] = useState(false);
+  const [apiChecking, setApiChecking] = useState(false);
+  const [apiMessage, setApiMessage] = useState("API connection has not been checked yet.");
+
+  const checkApi = useCallback(async () => {
+    setApiChecking(true);
+    setApiReady(false);
+    setApiMessage("Waking the API and checking its database connection…");
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const response = await api.get("/api/health", { timeout: 12000 });
+        if (response.data?.status === "ok" && response.data?.database === "connected") {
+          setApiReady(true);
+          setApiMessage("API and database are online. You can sign in.");
+          setApiChecking(false);
+          return true;
+        }
+        throw new Error("The API responded but the database is not ready.");
+      } catch (err) {
+        lastError = err;
+        if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 1200 * (attempt + 1)));
+      }
+    }
+    const detail = (lastError as any)?.response?.data?.detail;
+    setApiMessage(typeof detail === "string" ? detail : "Could not reach the API or its database. Press START API to try again. If it still fails, the deployment or database connection needs attention.");
+    setApiChecking(false);
+    return false;
+  }, []);
+
+  useEffect(() => {
+    void checkApi();
+  }, [checkApi]);
   const { login } = useAuth();
   const navigate = useNavigate();
 
@@ -13,6 +47,10 @@ export default function Login() {
     e.preventDefault();
     setError("");
     try {
+      if (!apiReady && !(await checkApi())) {
+        setError("The API is not ready yet. Use START API and wait for the connection check to pass.");
+        return;
+      }
       await login(username, password);
       navigate("/dashboard");
     } catch {
@@ -152,7 +190,18 @@ export default function Login() {
         <section className="relative">
           <div className="mb-5 flex items-center justify-between px-1 text-[9px] font-semibold tracking-[.2em] text-[#78908c]">
             <span>AUTHENTICATION GATEWAY</span>
-            <span className="flex items-center gap-2"><span className="rs-login-pulse h-1.5 w-1.5 rounded-full bg-[#65e6c2]"/> SYSTEM READY</span>
+            <span className="flex items-center gap-2"><span className={`h-1.5 w-1.5 rounded-full ${apiReady ? "bg-[#65e6c2]" : "bg-[#f2b86b]"}`}/> {apiReady ? "API ONLINE" : apiChecking ? "CONNECTING" : "API OFFLINE"}</span>
+          </div>
+          <div className="mb-3 rounded-xl border border-[#65e6c2]/20 bg-[#0b1718]/80 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-bold tracking-[.16em] text-[#b8c8c2]">API CONNECTION</p>
+                <p role="status" aria-live="polite" className="mt-1 text-xs leading-5 text-[#91a39f]">{apiMessage}</p>
+              </div>
+              <button type="button" onClick={() => void checkApi()} disabled={apiChecking} className="shrink-0 rounded-lg border border-[#65e6c2]/45 bg-[#65e6c2]/10 px-4 py-2.5 text-[10px] font-extrabold tracking-[.12em] text-[#65e6c2] transition hover:bg-[#65e6c2]/20 disabled:cursor-wait disabled:opacity-50">
+                {apiChecking ? "STARTING…" : apiReady ? "CHECK API" : "START API"}
+              </button>
+            </div>
           </div>
           <form onSubmit={handleSubmit} className="rs-login-card relative overflow-hidden rounded-[22px] p-8">
             <div className="absolute right-0 top-0 h-36 w-36 rounded-full bg-[#65e6c2]/[.07] blur-3xl"/>
@@ -191,7 +240,7 @@ export default function Login() {
                 placeholder="Enter your password"
               />
               {error && <p role="alert" className="mb-4 rounded-lg border border-red-400/20 bg-red-400/10 px-3 py-2 text-xs text-red-300">{error}</p>}
-              <button type="submit" className="rs-login-button w-full rounded-xl py-3 text-xs font-extrabold tracking-[.13em]">
+              <button type="submit" disabled={!apiReady || apiChecking} className="rs-login-button w-full rounded-xl py-3 text-xs font-extrabold tracking-[.13em] disabled:cursor-not-allowed disabled:opacity-45">
                 ACCESS WORKSPACE <span className="ml-2" aria-hidden="true">↗</span>
               </button>
               <div className="mt-6 flex items-center justify-between border-t border-white/[.08] pt-4 text-[9px] tracking-[.12em] text-[#6e8580]">
