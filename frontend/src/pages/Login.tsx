@@ -7,35 +7,55 @@ export default function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [apiOnline, setApiOnline] = useState(false);
+  const [databaseReady, setDatabaseReady] = useState(false);
   const [apiReady, setApiReady] = useState(false);
   const [apiChecking, setApiChecking] = useState(false);
-  const [apiMessage, setApiMessage] = useState("API connection has not been checked yet.");
+  const [apiMessage, setApiMessage] = useState("API and database connections have not been checked yet.");
 
   const checkApi = useCallback(async () => {
     setApiChecking(true);
+    setApiOnline(false);
+    setDatabaseReady(false);
     setApiReady(false);
-    setApiMessage("Waking the API and checking its database connection…");
+    setApiMessage("Waking the API, then checking the live database connection…");
     let lastError: unknown;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
-        const response = await api.get("/api/health", { timeout: 12000 });
-        if (response.data?.status === "ok" && response.data?.database === "connected") {
+        const apiResponse = await api.get("/api/status", { timeout: 8000 });
+        if (apiResponse.data?.status !== "ok" || apiResponse.data?.api !== "online") {
+          throw new Error("API liveness check did not pass.");
+        }
+        setApiOnline(true);
+        setApiMessage("API is online. Checking PostgreSQL…");
+        const databaseResponse = await api.get("/api/health", { timeout: 15000 });
+        if (databaseResponse.data?.status === "ok" && databaseResponse.data?.database === "connected") {
+          setDatabaseReady(true);
           setApiReady(true);
-          setApiMessage("API and database are online. You can sign in.");
+          setApiMessage("API and PostgreSQL are connected. You can sign in.");
           setApiChecking(false);
           return true;
         }
-        throw new Error("The API responded but the database is not ready.");
+        throw new Error("API is online, but PostgreSQL is not ready.");
       } catch (err) {
         lastError = err;
+        const responseStatus = (err as any)?.response?.status;
+        if (responseStatus === 503) {
+          setApiOnline(true);
+          setApiMessage("API is online; PostgreSQL connection is unavailable. Retrying…");
+        }
         if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 1200 * (attempt + 1)));
       }
     }
     const detail = (lastError as any)?.response?.data?.detail;
-    setApiMessage(typeof detail === "string" ? detail : "Could not reach the API or its database. Press START API to try again. If it still fails, the deployment or database connection needs attention.");
+    if (apiOnline) {
+      setApiMessage(typeof detail === "string" ? "API is online, but PostgreSQL is not connected. Check the database endpoint and credentials." : "API is online, but PostgreSQL did not become ready. Press START API + DATABASE to retry.");
+    } else {
+      setApiMessage(typeof detail === "string" ? detail : "Could not reach the API. Check the deployment, then retry.");
+    }
     setApiChecking(false);
     return false;
-  }, []);
+  }, [apiOnline]);
 
   useEffect(() => {
     void checkApi();
@@ -190,16 +210,20 @@ export default function Login() {
         <section className="relative">
           <div className="mb-5 flex items-center justify-between px-1 text-[9px] font-semibold tracking-[.2em] text-[#78908c]">
             <span>AUTHENTICATION GATEWAY</span>
-            <span className="flex items-center gap-2"><span className={`h-1.5 w-1.5 rounded-full ${apiReady ? "bg-[#65e6c2]" : "bg-[#f2b86b]"}`}/> {apiReady ? "API ONLINE" : apiChecking ? "CONNECTING" : "API OFFLINE"}</span>
+            <span className="flex items-center gap-2"><span className={`h-1.5 w-1.5 rounded-full ${apiOnline ? "bg-[#65e6c2]" : "bg-[#f2b86b]"}`}/> {apiOnline ? "API ONLINE" : apiChecking ? "CONNECTING" : "API OFFLINE"}</span>
           </div>
           <div className="mb-3 rounded-xl border border-[#65e6c2]/20 bg-[#0b1718]/80 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-[10px] font-bold tracking-[.16em] text-[#b8c8c2]">API CONNECTION</p>
-                <p role="status" aria-live="polite" className="mt-1 text-xs leading-5 text-[#91a39f]">{apiMessage}</p>
+                <div className="mt-2 flex flex-wrap gap-2 text-[9px] font-bold tracking-[.1em]">
+                <span className={`rounded-full border px-2.5 py-1 ${apiOnline ? "border-[#65e6c2]/35 bg-[#65e6c2]/10 text-[#65e6c2]" : "border-[#f2b86b]/25 bg-[#f2b86b]/10 text-[#f2b86b]"}`}>API: {apiOnline ? "ONLINE" : apiChecking ? "CHECKING" : "OFFLINE"}</span>
+                <span className={`rounded-full border px-2.5 py-1 ${databaseReady ? "border-[#65e6c2]/35 bg-[#65e6c2]/10 text-[#65e6c2]" : "border-[#f2b86b]/25 bg-[#f2b86b]/10 text-[#f2b86b]"}`}>DATABASE: {databaseReady ? "CONNECTED" : apiChecking ? "CHECKING" : "OFFLINE"}</span>
+              </div>
+              <p role="status" aria-live="polite" className="mt-2 text-xs leading-5 text-[#91a39f]">{apiMessage}</p>
               </div>
               <button type="button" onClick={() => void checkApi()} disabled={apiChecking} className="shrink-0 rounded-lg border border-[#65e6c2]/45 bg-[#65e6c2]/10 px-4 py-2.5 text-[10px] font-extrabold tracking-[.12em] text-[#65e6c2] transition hover:bg-[#65e6c2]/20 disabled:cursor-wait disabled:opacity-50">
-                {apiChecking ? "STARTING…" : apiReady ? "CHECK API" : "START API"}
+                {apiChecking ? "STARTING…" : apiReady ? "CHECK CONNECTIONS" : "START API + DATABASE"}
               </button>
             </div>
           </div>
