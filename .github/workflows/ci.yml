@@ -38,8 +38,8 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
-          python -m compileall -q app api tests
-          python -c "from api.index import app; assert any(route.path == '/api/health' for route in app.routes)"
+          python -m compileall -q app tests
+          python -c "from app.main import app; assert any(route.path == '/api/health' for route in app.routes)"
           python -m unittest discover -s tests -v
 
       - name: Set up Node
