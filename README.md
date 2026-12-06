@@ -7,7 +7,7 @@ Restaurant point-of-sale and operations platform built with React, TypeScript, F
 The production architecture uses two Vercel projects and one Neon PostgreSQL database:
 
 - Frontend project: Vite app in `frontend/`.
-- Backend project: FastAPI app in `backend/`, exposed through `backend/api/index.py` and `backend/vercel.json`.
+- Backend project: FastAPI app in `backend/`, with the explicit `app.main:app` entrypoint in `backend/pyproject.toml` and function settings in `backend/vercel.json`.
 - Database: the existing Neon production branch. Do not create a replacement database for routine deployments.
 
 Required production environment variables:
