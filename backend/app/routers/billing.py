@@ -145,14 +145,7 @@ def create_bill(payload: schemas.BillCreate, db: Session = Depends(get_db),
                     {"customer": payload.customer_id, "bill": bill.id, "points": earned_points,
                      "notes": "Points earned on bill " + bill.bill_number, "user": user.id})
 
-    # Create the durable payment-to-drawer link table before recording new cash payments.
-    db.execute(text("""CREATE TABLE IF NOT EXISTS cash_payment_links (
-        payment_id UUID PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE,
-        drawer_entry_id UUID NOT NULL UNIQUE REFERENCES cash_drawer_entries(id) ON DELETE CASCADE,
-        linked_by UUID REFERENCES users(id),
-        linked_at TIMESTAMP NOT NULL DEFAULT NOW(),
-        source VARCHAR(24) NOT NULL DEFAULT 'automatic'
-    )"""))
+    # Link rows are written to the table created by the one-time database migration.
     for method, amount in payment_rows:
         if amount > 0:
             payment = models.Payment(bill_id=bill.id, method=method, amount=amount, received_by=user.id)
