@@ -45,13 +45,19 @@ app.include_router(operations.router)
 app.include_router(admin_control.router)
 
 
+@app.get("/api/status")
+def api_status():
+    """Liveness probe: confirms the serverless API function has started."""
+    return {"status": "ok", "api": "online"}
+
+
 @app.get("/api/health")
 def health():
     """Readiness probe: confirm both the API function and PostgreSQL are reachable."""
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-        return {"status": "ok", "database": "connected"}
+        return {"status": "ok", "api": "online", "database": "connected"}
     except Exception as exc:
         # Do not leak connection strings or database error details to unauthenticated clients.
         raise HTTPException(
