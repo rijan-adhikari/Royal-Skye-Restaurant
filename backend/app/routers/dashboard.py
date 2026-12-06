@@ -458,7 +458,7 @@ def dashboard_summary_excel(report_date: date | None = None, db: Session = Depen
             models.Bill.business_date>=start,models.Bill.business_date<end,models.Bill.sale_status=="active").scalar() or 0
         exp=db.query(func.coalesce(func.sum(models.Expense.amount),0)).filter(models.Expense.expense_date>=datetime.combine(start,time.min),
             models.Expense.expense_date<datetime.combine(end,time.min)).scalar() or 0
-         cogs=db.execute(text("""SELECT COALESCE(SUM(ri.quantity*oi.quantity*i.average_cost/NULLIF(r.yield_quantity,0)),0)
+        cogs=db.execute(text("""SELECT COALESCE(SUM(ri.quantity*oi.quantity*i.average_cost/NULLIF(r.yield_quantity,0)),0)
             FROM bills b JOIN orders o ON o.id=b.order_id JOIN order_items oi ON oi.order_id=o.id AND oi.is_cancelled=FALSE
             JOIN recipes r ON r.menu_item_id=oi.menu_item_id JOIN recipe_items ri ON ri.recipe_id=r.id
             JOIN inventory_items i ON i.id=ri.item_id WHERE b.business_date>=:s AND b.business_date<:e AND b.sale_status='active'"""),
