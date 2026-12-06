@@ -20,12 +20,14 @@ export default function Login() {
     setApiReady(false);
     setApiMessage("Waking the API, then checking the live database connection…");
     let lastError: unknown;
+    let apiResponded = false;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const apiResponse = await api.get("/api/status", { timeout: 8000 });
         if (apiResponse.data?.status !== "ok" || apiResponse.data?.api !== "online") {
           throw new Error("API liveness check did not pass.");
         }
+        apiResponded = true;
         setApiOnline(true);
         setApiMessage("API is online. Checking PostgreSQL…");
         const databaseResponse = await api.get("/api/health", { timeout: 15000 });
@@ -48,14 +50,14 @@ export default function Login() {
       }
     }
     const detail = (lastError as any)?.response?.data?.detail;
-    if (apiOnline) {
+    if (apiResponded) {
       setApiMessage(typeof detail === "string" ? "API is online, but PostgreSQL is not connected. Check the database endpoint and credentials." : "API is online, but PostgreSQL did not become ready. Press START API + DATABASE to retry.");
     } else {
       setApiMessage(typeof detail === "string" ? detail : "Could not reach the API. Check the deployment, then retry.");
     }
     setApiChecking(false);
     return false;
-  }, [apiOnline]);
+  }, []);
 
   useEffect(() => {
     void checkApi();
